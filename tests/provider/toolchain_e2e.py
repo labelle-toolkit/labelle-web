@@ -88,12 +88,16 @@ elif argv and argv[0] == "generate":
         'pub fn build(b: *std.Build) void {\n'
         '    const optimize = b.standardOptimizeOption(.{});\n'
         '    const env = &b.graph.environ_map;\n'
-        '    const log_path = b.pathFromRoot("configure.log");\n'
+        # Zig 0.17 caches the configure phase and tracks neither the
+        # environment nor this file I/O, so the script opts out of the cache
+        # to log every invocation.
+        '    b.graph.poisonCache();\n'
+        '    const log_path = b.root.joinString(b.allocator, "configure.log") catch @panic("OOM");\n'
         '    const previous = std.Io.Dir.cwd().readFileAlloc(b.graph.io, log_path, b.allocator, .limited(1 << 20)) catch "";\n'
         '    const path_env = env.get("PATH") orelse "";\n'
-        '    const head = path_env[0 .. std.mem.indexOfScalar(u8, path_env, std.fs.path.delimiter) orelse path_env.len];\n'
+        '    const head = path_env[0 .. std.mem.findScalar(u8, path_env, std.fs.path.delimiter) orelse path_env.len];\n'
         '    const rest = if (head.len < path_env.len) path_env[head.len + 1 ..] else "";\n'
-        '    const second = rest[0 .. std.mem.indexOfScalar(u8, rest, std.fs.path.delimiter) orelse rest.len];\n'
+        '    const second = rest[0 .. std.mem.findScalar(u8, rest, std.fs.path.delimiter) orelse rest.len];\n'
         '    const line = b.fmt("{s}{s}|{s}|{s}|{s}|{s}\\n", .{ previous, @tagName(optimize), env.get("EMSDK") orelse "-", env.get("EM_CONFIG") orelse "-", head, second });\n'
         '    std.Io.Dir.cwd().writeFile(b.graph.io, .{ .sub_path = log_path, .data = line }) catch @panic("configure.log");\n'
         + ('    b.getInstallStep().dependOn(&b.addFail("fixture: broken build").step);\n' if broken else '') +
@@ -331,7 +335,8 @@ with tempfile.TemporaryDirectory(prefix="web-030-e2e-") as temp:
     assert lines[0][1] == str(install) and lines[0][2] == str(install / ".emscripten"), lines
     assert lines[0][3] == str(install / "upstream" / "emscripten"), lines
     assert lines[0][4] == str(install / "upstream" / "bin"), lines
-    # The build: pure NDJSON on stdout, ReleaseSafe from the target default,
+    # The build: pure NDJSON on stdout, ReleaseSafe (`safe` as Zig 0.17 names
+    # the tag the fixture logs) from the target default,
     # the contribution in the compile, the loading shell stamped.
     result = run(project, "build", "--platform=wasm", home=home, progress="json")
     for line in result.stdout.splitlines():
@@ -340,14 +345,14 @@ with tempfile.TemporaryDirectory(prefix="web-030-e2e-") as temp:
     lines = configure_lines(project)
     assert len(lines) >= 3, lines
     assert all(l[1] == str(install) for l in lines), lines
-    assert lines[-1][0] == "ReleaseSafe", lines
+    assert lines[-1][0] == "safe", lines
     web = target_of(project) / "zig-out" / "web"
     assert (web / "game.wasm").read_bytes()[:4] == WASM[:4]
     assert 'data-wasm-bytes="8"' in (web / "index.html").read_text()
     assert len(clones()) == 1, "a cached install is reused"
     # An explicit --optimize wins over the target default.
     run(project, "build", "--platform=wasm", "--optimize=Debug", home=home)
-    assert configure_lines(project)[-1][0] == "Debug", configure_lines(project)
+    assert configure_lines(project)[-1][0] == "debug", configure_lines(project)
 
     # ── The toolchain command and the doctor ──
     result = run(project, "web", "toolchain", "which", home=home, progress=None)
