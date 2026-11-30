@@ -46,7 +46,7 @@ pub fn writeZipArchive(allocator: std.mem.Allocator, io: std.Io, output_dir: []c
 
         if (zip_name.len > std.math.maxInt(u16)) return error.Zip64Required;
         try checkZip32(entries.items.len, @as(u64, buf.items.len) + 30 + zip_name.len + data.len);
-        const crc = std.hash.crc.Crc32.hash(data);
+        const crc = std.hash.Crc32.hash(data);
         const size: u32 = @intCast(data.len);
         const offset: u32 = @intCast(buf.items.len);
 
@@ -80,7 +80,7 @@ pub fn writeZipArchive(allocator: std.mem.Allocator, io: std.Io, output_dir: []c
     // Normalize before appending `.zip` — a trailing separator would make
     // `release/.zip` (a dotfile inside the dir) instead of `release.zip`.
     const base = trimTrailingSeps(output_dir);
-    const zip_path = try std.fmt.allocPrint(allocator, "{s}.zip", .{base});
+    const zip_path = try allocator.print("{s}.zip", .{base});
     errdefer allocator.free(zip_path);
     try cwd.writeFile(io, .{ .sub_path = zip_path, .data = buf.items });
     return zip_path;

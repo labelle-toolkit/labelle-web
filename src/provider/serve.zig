@@ -193,10 +193,10 @@ pub const Ending = enum {
 /// by hand.
 fn openBrowser(allocator: std.mem.Allocator, port: u16) void {
     const io = config.globalIo();
-    const url = std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}", .{port}) catch return;
+    const url = allocator.print("http://127.0.0.1:{d}", .{port}) catch return;
     defer allocator.free(url);
 
-    const argv: []const []const u8 = switch (builtin.os.tag) {
+    const argv: []const []const u8 = switch (builtin.target.os.tag) {
         .macos => &.{ "open", url },
         .windows => &.{ "cmd", "/c", "start", "", url },
         else => &.{ "xdg-open", url },
@@ -256,8 +256,8 @@ test "serveLoop: returns on a stop request after serving what came before it" {
         var r = s.reader(io, &rbuf);
         const response = try r.interface.allocRemaining(alloc, .unlimited);
         defer alloc.free(response);
-        try std.testing.expect(std.mem.indexOf(u8, response, "200") != null);
-        try std.testing.expect(std.mem.indexOf(u8, response, "still here") != null);
+        try std.testing.expect(std.mem.find(u8, response, "200") != null);
+        try std.testing.expect(std.mem.find(u8, response, "still here") != null);
     }
 
     // An incomplete request must not trap the server in receiveHead.

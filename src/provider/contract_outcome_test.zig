@@ -55,7 +55,7 @@ test "1.5.0 wire: run.outcome_file is written and read back; a 1.4.0 wire never 
     const after = runHook(parsed.value, "1.5.0", .after);
     const after_wire = try std.json.Stringify.valueAlloc(a, after, .{});
     defer a.free(after_wire);
-    try std.testing.expect(std.mem.indexOf(u8, after_wire, "\"outcome_file\":null") != null);
+    try std.testing.expect(std.mem.find(u8, after_wire, "\"outcome_file\":null") != null);
     (try contract.parseContext(a, after_wire, true)).deinit();
     const omitted = try std.mem.replaceOwned(u8, a, after_wire, ",\"outcome_file\":null", "");
     defer a.free(omitted);
@@ -65,7 +65,7 @@ test "1.5.0 wire: run.outcome_file is written and read back; a 1.4.0 wire never 
     const older = runHook(parsed.value, "1.4.0", .replace);
     const older_wire = try std.json.Stringify.valueAlloc(a, older, .{});
     defer a.free(older_wire);
-    try std.testing.expect(std.mem.indexOf(u8, older_wire, "outcome_file") == null);
+    try std.testing.expect(std.mem.find(u8, older_wire, "outcome_file") == null);
     (try contract.parseContext(a, older_wire, true)).deinit();
     const smuggled = try std.mem.replaceOwned(u8, a, older_wire, "\"watch\":null", "\"watch\":null,\"outcome_file\":null");
     defer a.free(smuggled);

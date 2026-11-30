@@ -69,7 +69,7 @@ pub const Fake = struct {
     fn capture(ctx: ?*anyopaque, _: std.Io, a: std.mem.Allocator, argv: []const []const u8, _: ?[]const u8) anyerror!?[]u8 {
         const self: *Fake = @ptrCast(@alignCast(ctx.?));
         if (std.mem.eql(u8, argv[0], "git")) return try a.dupe(u8, self.commit);
-        if (std.mem.startsWith(u8, argv[0], "python")) return if (self.has_python) try std.fmt.allocPrint(a, "{s}\n", .{self.python_major}) else null;
+        if (std.mem.startsWith(u8, argv[0], "python")) return if (self.has_python) try a.print("{s}\n", .{self.python_major}) else null;
         return null;
     }
 };

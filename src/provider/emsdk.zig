@@ -42,7 +42,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const stdio = @import("stdio.zig");
 
-pub const is_windows = builtin.os.tag == .windows;
+pub const is_windows = builtin.target.os.tag == .windows;
 
 /// The emsdk the backends' `emsdk` Zig dependency pins, and the CLI's
 /// pinned default through v2.x.
@@ -63,7 +63,7 @@ pub fn pinnedCommit(version: []const u8) ?[]const u8 {
 }
 
 pub const layout = "v1";
-pub const host_key = @tagName(builtin.cpu.arch) ++ "-" ++ @tagName(builtin.os.tag);
+pub const host_key = @tagName(builtin.target.cpu.arch) ++ "-" ++ @tagName(builtin.target.os.tag);
 pub const launcher_name = if (is_windows) "emsdk.bat" else "emsdk";
 pub const emcc_name = if (is_windows) "emcc.bat" else "emcc";
 pub const em_config_name = ".emscripten";
@@ -191,8 +191,8 @@ pub fn activated(a: std.mem.Allocator, io: std.Io, root: []const u8) bool {
 
 /// `<version>-<first 12 hex of the pinned commit>`, or `<version>-tag`.
 pub fn sdkKey(a: std.mem.Allocator, version: []const u8) ![]u8 {
-    if (pinnedCommit(version)) |commit| return std.fmt.allocPrint(a, "{s}-{s}", .{ version, commit[0..12] });
-    return std.fmt.allocPrint(a, "{s}-tag", .{version});
+    if (pinnedCommit(version)) |commit| return a.print("{s}-{s}", .{ version, commit[0..12] });
+    return a.print("{s}-tag", .{version});
 }
 
 /// Where the managed install of `version` lives for this host.

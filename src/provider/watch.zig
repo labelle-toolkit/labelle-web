@@ -129,7 +129,7 @@ test "pollOnce reports a new generation once, keeps the last good one on a bad w
 }
 
 test "servedRoot follows output_dir to the publication it names now" {
-    if (@import("builtin").os.tag == .windows) return error.SkipZigTest; // symlinks need a privilege; the e2e covers junctions
+    if (@import("builtin").target.os.tag == .windows) return error.SkipZigTest; // symlinks need a privilege; the e2e covers junctions
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

@@ -45,8 +45,8 @@ pub fn mimeFor(path: []const u8) []const u8 {
 fn resolveTarget(target: []const u8) ?[]const u8 {
     // Drop the query string / fragment.
     var path = target;
-    if (std.mem.indexOfScalar(u8, path, '?')) |q| path = path[0..q];
-    if (std.mem.indexOfScalar(u8, path, '#')) |h| path = path[0..h];
+    if (std.mem.findScalar(u8, path, '?')) |q| path = path[0..q];
+    if (std.mem.findScalar(u8, path, '#')) |h| path = path[0..h];
 
     return resolvePath(path);
 }
@@ -59,7 +59,7 @@ pub fn resolvePath(raw_path: []const u8) ?[]const u8 {
     // one, and on Windows '\' is a path separator — so a target like
     // "/..\..\windows\win.ini" would otherwise be a single segment
     // that dodges the '..' check below and escapes `web_dir`.
-    if (builtin.os.tag == .windows and std.mem.indexOfScalar(u8, path, '\\') != null) return null;
+    if (builtin.target.os.tag == .windows and std.mem.findScalar(u8, path, '\\') != null) return null;
 
     path = path[1..]; // strip leading '/'
     if (path.len == 0) return "index.html";
@@ -72,7 +72,7 @@ pub fn resolvePath(raw_path: []const u8) ?[]const u8 {
 
     // Reject traversal. A '..' segment or an embedded NUL would let a
     // request walk out of `web_dir`.
-    if (std.mem.indexOfScalar(u8, path, 0) != null) return null;
+    if (std.mem.findScalar(u8, path, 0) != null) return null;
     var it = std.mem.splitScalar(u8, path, '/');
     var first_component = true;
     while (it.next()) |seg| {
@@ -116,7 +116,7 @@ test "resolveTarget: rejects parent traversal" {
 }
 
 test "resolveTarget: backslash is a separator only on Windows" {
-    if (builtin.os.tag != .windows) {
+    if (builtin.target.os.tag != .windows) {
         try std.testing.expectEqualStrings("icon\\dark.png", resolveTarget("/icon\\dark.png").?);
         return;
     }

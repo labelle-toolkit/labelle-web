@@ -76,7 +76,7 @@ test "1.4.0 wire: final_step is written and read back; a 1.3.0 wire never has th
     value.final_step = .bundle;
     const wire = try std.json.Stringify.valueAlloc(a, value, .{});
     defer a.free(wire);
-    try std.testing.expect(std.mem.indexOf(u8, wire, "\"final_step\":\"bundle\"") != null);
+    try std.testing.expect(std.mem.find(u8, wire, "\"final_step\":\"bundle\"") != null);
     const back = try contract.parseContext(a, wire, true);
     defer back.deinit();
     try std.testing.expectEqual(contract.Step.bundle, back.value.final_step.?);
@@ -91,7 +91,7 @@ test "1.4.0 wire: final_step is written and read back; a 1.3.0 wire never has th
     command.cache_dir = command.output_dir;
     const command_wire = try std.json.Stringify.valueAlloc(a, command, .{});
     defer a.free(command_wire);
-    try std.testing.expect(std.mem.indexOf(u8, command_wire, "\"final_step\":null") != null);
+    try std.testing.expect(std.mem.find(u8, command_wire, "\"final_step\":null") != null);
     (try contract.parseContext(a, command_wire, false)).deinit();
     // ...and omitting it there is a missing field, although null decodes the
     // same: the key check sees what the typed decode cannot.
@@ -104,7 +104,7 @@ test "1.4.0 wire: final_step is written and read back; a 1.3.0 wire never has th
     older.final_step = null;
     const older_wire = try std.json.Stringify.valueAlloc(a, older, .{});
     defer a.free(older_wire);
-    try std.testing.expect(std.mem.indexOf(u8, older_wire, "final_step") == null);
+    try std.testing.expect(std.mem.find(u8, older_wire, "final_step") == null);
     (try contract.parseContext(a, older_wire, true)).deinit();
     const smuggled = try std.mem.concat(a, u8, &.{ older_wire[0 .. older_wire.len - 1], ",\"final_step\":null}" });
     defer a.free(smuggled);

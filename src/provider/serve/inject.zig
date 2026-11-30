@@ -15,7 +15,7 @@ pub const livereload_rel = "__labelle_livereload";
 /// generation published between serving the page and its first poll is
 /// therefore a reload, not a new baseline. Plain ES5 + `fetch`.
 fn reloadClient(allocator: std.mem.Allocator, generation: u64) ![]u8 {
-    return std.fmt.allocPrint(allocator,
+    return allocator.print(
         \\<script>
         \\(function () {{
         \\  var current = "{d}";
@@ -62,7 +62,7 @@ pub fn runEnvScript(allocator: std.mem.Allocator, env: []const RunEnv) !?[]u8 {
     // inside strings, where `\u003c` is the same character.
     const safe = try std.mem.replaceOwned(u8, allocator, json, "<", "\\u003c");
     defer allocator.free(safe);
-    return try std.fmt.allocPrint(allocator,
+    return try allocator.print(
         \\<script>
         \\window.LABELLE_RUN_ENV = {s};
         \\(function (m) {{
@@ -83,7 +83,7 @@ pub const RunEnv = struct { name: []const u8, value: []const u8 };
 /// Splice `script` into `html` just before `</body>` (or append it when
 /// there's no body tag). Caller owns the returned buffer.
 fn injectBeforeBodyEnd(allocator: std.mem.Allocator, html: []const u8, script: []const u8) ![]u8 {
-    if (std.mem.lastIndexOf(u8, html, "</body>")) |idx| return std.mem.concat(allocator, u8, &.{ html[0..idx], script, html[idx..] });
+    if (std.mem.findLast(u8, html, "</body>")) |idx| return std.mem.concat(allocator, u8, &.{ html[0..idx], script, html[idx..] });
     return std.mem.concat(allocator, u8, &.{ html, script });
 }
 
@@ -119,7 +119,7 @@ fn injectPoint(html: []const u8) InjectPoint {
     const start: InjectPoint = .{ .at = if (std.mem.startsWith(u8, html, bom)) bom.len else 0, .after = .start };
     var i: usize = start.at;
     if (std.mem.startsWith(u8, html[i..], "<?")) {
-        i = (std.mem.indexOfScalarPos(u8, html, i, '>') orelse return start) + 1;
+        i = (std.mem.findScalarPos(u8, html, i, '>') orelse return start) + 1;
     }
     while (i < html.len) {
         if (std.mem.startsWith(u8, html[i..], bom)) {
@@ -127,13 +127,13 @@ fn injectPoint(html: []const u8) InjectPoint {
         } else if (std.ascii.isWhitespace(html[i])) {
             i += 1;
         } else if (std.mem.startsWith(u8, html[i..], "<!--")) {
-            const close = std.mem.indexOfPos(u8, html, i + 4, "-->") orelse return start;
+            const close = std.mem.findPos(u8, html, i + 4, "-->") orelse return start;
             i = close + 3;
         } else break;
     }
     const rest = html[i..];
     if (rest.len < "<!doctype".len or !std.ascii.eqlIgnoreCase(rest[0.."<!doctype".len], "<!doctype")) return start;
-    const gt = std.mem.indexOfScalarPos(u8, html, i, '>') orelse return start;
+    const gt = std.mem.findScalarPos(u8, html, i, '>') orelse return start;
     return .{ .at = gt + 1, .after = .doctype };
 }
 
@@ -150,13 +150,13 @@ test "injectReloadScript: splices before </body>" {
     const out = try injectReloadScript(alloc, html, 0);
     defer alloc.free(out);
     // The client script is present...
-    try std.testing.expect(std.mem.indexOf(u8, out, "__labelle_livereload") != null);
+    try std.testing.expect(std.mem.find(u8, out, "__labelle_livereload") != null);
     // ...and it lands before the closing body tag, not after it.
-    const script_at = std.mem.indexOf(u8, out, "location.reload").?;
-    const body_at = std.mem.indexOf(u8, out, "</body>").?;
+    const script_at = std.mem.find(u8, out, "location.reload").?;
+    const body_at = std.mem.find(u8, out, "</body>").?;
     try std.testing.expect(script_at < body_at);
     // Original content is preserved.
-    try std.testing.expect(std.mem.indexOf(u8, out, "<canvas>") != null);
+    try std.testing.expect(std.mem.find(u8, out, "<canvas>") != null);
 }
 
 test "injectReloadScript: appends when there is no </body>" {
@@ -165,19 +165,19 @@ test "injectReloadScript: appends when there is no </body>" {
     const out = try injectReloadScript(alloc, html, 0);
     defer alloc.free(out);
     try std.testing.expect(std.mem.startsWith(u8, out, "<h1>bare fragment</h1>"));
-    try std.testing.expect(std.mem.indexOf(u8, out, "__labelle_livereload") != null);
+    try std.testing.expect(std.mem.find(u8, out, "__labelle_livereload") != null);
 }
 
 test "runEnvScript: no `<` reaches the script element, whatever its case" {
     const alloc = std.testing.allocator;
     const script = (try runEnvScript(alloc, &.{.{ .name = "LABELLE_SCENE", .value = "a</ScRiPt><!--b" }})).?;
     defer alloc.free(script);
-    const body = script["<script>".len..std.mem.lastIndexOf(u8, script, "</script>").?];
-    try std.testing.expect(std.mem.indexOfScalar(u8, body, '<') == null);
-    try std.testing.expect(std.mem.indexOf(u8, body, "\"a\\u003c/ScRiPt>\\u003c!--b\"") != null);
+    const body = script["<script>".len..std.mem.findLast(u8, script, "</script>").?];
+    try std.testing.expect(std.mem.findScalar(u8, body, '<') == null);
+    try std.testing.expect(std.mem.find(u8, body, "\"a\\u003c/ScRiPt>\\u003c!--b\"") != null);
     // And it is still the same string once parsed as JSON.
-    const start = std.mem.indexOf(u8, body, "{").?;
-    const json = body[start .. std.mem.indexOf(u8, body, "};").? + 1];
+    const start = std.mem.find(u8, body, "{").?;
+    const json = body[start .. std.mem.find(u8, body, "};").? + 1];
     const parsed = try std.json.parseFromSlice(std.json.Value, alloc, json, .{});
     defer parsed.deinit();
     try std.testing.expectEqualStrings("a</ScRiPt><!--b", parsed.value.object.get("LABELLE_SCENE").?.string);

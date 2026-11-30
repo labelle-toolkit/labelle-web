@@ -103,7 +103,7 @@ pub fn optimizerScratch(a: std.mem.Allocator, io: std.Io, output: []const u8) ![
     while (true) {
         var random: [16]u8 = undefined;
         io.random(&random);
-        const name = try std.fmt.allocPrint(a, "{s}.wasm-opt-{s}", .{ trimTrailingSeps(output), std.fmt.bytesToHex(random, .lower) });
+        const name = try a.print("{s}.wasm-opt-{s}", .{ trimTrailingSeps(output), std.fmt.bytesToHex(random, .lower) });
         std.Io.Dir.cwd().createDir(io, name, .default_dir) catch |err| {
             a.free(name);
             if (err == error.PathAlreadyExists) continue;

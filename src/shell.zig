@@ -41,7 +41,7 @@ pub fn stage(allocator: std.mem.Allocator, io: std.Io, output: std.Io.Dir, proje
             } else source = .emitted;
         }
     }
-    const size = try std.fmt.allocPrint(allocator, "{d}", .{wasm_bytes orelse 0});
+    const size = try allocator.print("{d}", .{wasm_bytes orelse 0});
     defer allocator.free(size);
     const html = try std.mem.replaceOwned(u8, allocator, owned orelse template, size_placeholder, size);
     defer allocator.free(html);
@@ -70,8 +70,8 @@ test "fresh export stamps actual raw wasm bytes and ships all shell assets" {
     try std.testing.expectEqual(@as(?u64, 8), result.wasm_bytes);
     const html = try tmp.dir.readFileAlloc(io, "index.html", std.testing.allocator, .limited(1024 * 1024));
     defer std.testing.allocator.free(html);
-    try std.testing.expect(std.mem.indexOf(u8, html, "data-wasm-bytes=\"8\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, html, size_placeholder) == null);
+    try std.testing.expect(std.mem.find(u8, html, "data-wasm-bytes=\"8\"") != null);
+    try std.testing.expect(std.mem.find(u8, html, size_placeholder) == null);
     try std.testing.expectEqual(logo.len, (try tmp.dir.statFile(io, "labelle-logo.png", .{})).size);
     try std.testing.expectEqual(loader.len, (try tmp.dir.statFile(io, "labelle-loader.js", .{})).size);
 }
@@ -119,7 +119,7 @@ test "default page is restamped after rebuild or optimization" {
     try std.testing.expectEqual(Source.default, (try stage(std.testing.allocator, io, tmp.dir, null)).source);
     const html = try tmp.dir.readFileAlloc(io, "index.html", std.testing.allocator, .limited(1024 * 1024));
     defer std.testing.allocator.free(html);
-    try std.testing.expect(std.mem.indexOf(u8, html, "data-wasm-bytes=\"3\"") != null);
+    try std.testing.expect(std.mem.find(u8, html, "data-wasm-bytes=\"3\"") != null);
 }
 
 test "invalid wasm input fails before changing existing page" {

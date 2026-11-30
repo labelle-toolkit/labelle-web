@@ -432,7 +432,7 @@ fn requireThreadedGeneration(a: std.mem.Allocator, io: std.Io, target_dir: []con
 
 /// True when a generated wasm build.zig is a threaded generation.
 fn generatedThreaded(build_zig: []const u8) bool {
-    return std.mem.indexOf(u8, build_zig, "b.option(bool, \"wasm_threads\"") != null;
+    return std.mem.find(u8, build_zig, "b.option(bool, \"wasm_threads\"") != null;
 }
 
 test "generatedThreaded: only a threaded generation declares the wasm_threads option" {
@@ -483,7 +483,7 @@ fn composeThreadedExport(gpa: std.mem.Allocator, a: std.mem.Allocator, io: std.I
     defer cwd.deleteTree(io, prefix) catch {};
 
     std.debug.print("labelle-web: threads: building the single-threaded fallback (-Dwasm_threads=false)\n", .{});
-    const optimize = try std.fmt.allocPrint(a, "-Doptimize={s}", .{@tagName(ctx.optimize)});
+    const optimize = try a.print("-Doptimize={s}", .{@tagName(ctx.optimize)});
     var child = try std.process.spawn(io, .{
         .argv = &.{ ctx.zig_executable, "build", optimize, "-Dwasm_threads=false", "--prefix", prefix },
         .cwd = .{ .path = ctx.target_dir.? },
@@ -509,7 +509,7 @@ fn composeThreadedExport(gpa: std.mem.Allocator, a: std.mem.Allocator, io: std.I
         // runtime; a host negotiating them would hand a non-isolated client
         // the module it can't start.
         for ([_][]const u8{ ".gz", ".br" }) |ext| {
-            cwd.deleteFile(io, try std.fmt.allocPrint(a, "{s}/{s}{s}", .{ composed, name, ext })) catch {};
+            cwd.deleteFile(io, try a.print("{s}/{s}{s}", .{ composed, name, ext })) catch {};
         }
         const root_copy = try std.fs.path.join(a, &.{ composed, name });
         try std.Io.Dir.copyFile(cwd, try std.fs.path.join(a, &.{ fallback, name }), cwd, root_copy, io, .{});
@@ -547,7 +547,7 @@ fn canonical(a: std.mem.Allocator, io: std.Io, path: []const u8) ![]const u8 {
 }
 extern "c" fn fpathconf(fd: c_int, name: c_int) c_long;
 fn caseInsensitive(io: std.Io, path: []const u8) !bool {
-    const os = @import("builtin").os.tag;
+    const os = @import("builtin").target.os.tag;
     if (os == .windows) return true;
     if (os != .macos) return false;
     var ancestor = path;
@@ -608,7 +608,7 @@ test "the tool accepts every 1.3.x, 1.4.x and 1.5.x wire and nothing else, and s
     for ([_][]const u8{ "1.3.0", "1.3.7", "1.4.0", "1.4.2", "1.5.0", "1.5.3" }) |wire| try std.testing.expect(wireAccepted(wire));
     for ([_][]const u8{ "1.6.0", "1.2.0", "2.3.0", "1.3.1-rc.1", "1.5.0-rc.1", "x" }) |wire| try std.testing.expect(!wireAccepted(wire));
     const a = std.testing.allocator;
-    const ctx = if (@import("builtin").os.tag == .windows)
+    const ctx = if (@import("builtin").target.os.tag == .windows)
         \\{"contract_version":"VER","invocation":{"kind":"command","id":"doctor","step":null,"phase":null},"package_dir":"C:\\p","project_dir":"C:\\g","target":"wasm","lock_file":"C:\\g\\labelle.lock","config_file":null,"output_dir":"C:\\o","zig_executable":"C:\\z","optimize":"Debug","progress":"off","target_dir":null,"cache_dir":"C:\\c","env_file":null EXTRA}
     else
         \\{"contract_version":"VER","invocation":{"kind":"command","id":"doctor","step":null,"phase":null},"package_dir":"/p","project_dir":"/g","target":"wasm","lock_file":"/g/labelle.lock","config_file":null,"output_dir":"/o","zig_executable":"/z","optimize":"Debug","progress":"off","target_dir":null,"cache_dir":"/c","env_file":null EXTRA}
