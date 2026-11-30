@@ -42,7 +42,7 @@ viewport using CSS, including on HiDPI displays. Custom shells may opt in to
 `fitCanvas: true` for device-pixel sizing when their renderer tracks resizes. Reduced-motion
 preferences stop the logo pulse.
 
-Stage an existing web build (Zig 0.16.0):
+Stage an existing web build (Zig 0.17.1):
 
 ```sh
 zig build shell -- /absolute/path/to/built/web /absolute/path/to/project/web
@@ -127,7 +127,7 @@ The server hides this file; exports omit it.
 
 ## CLI provider
 
-Requires Zig 0.16.0 and a labelle-cli that speaks provider contract 1.3 to
+Requires Zig 0.17.1 and a labelle-cli that speaks provider contract 1.3 to
 1.5; CI tests only the latest labelle-cli release (currently v4.1.2).
 The manifest admits provider contract 1.3.x to 1.5.x (`command_contract = ">=1.3.0 <1.6.0"`; a
 patch wire adds no keys, and the decoder still rejects unknown fields). It
