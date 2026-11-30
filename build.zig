@@ -22,18 +22,18 @@ pub fn build(b: *std.Build) void {
     const install = b.addInstallArtifact(tool, .{});
     b.step("install-shell", "Install the host shell staging tool").dependOn(&install.step);
     const run_shell = b.addRunArtifact(tool);
-    if (b.args) |args| run_shell.addArgs(args);
+    run_shell.addPassthruArgs();
     b.step("shell", "Stage a web shell: -- <built-web-directory> [project-web-directory]").dependOn(&run_shell.step);
 
     // The bindings only link in a wasm32-emscripten build, so `test` compiles
     // them for that target on any host. The EM_JS runtime is covered by
     // tests/web-storage (Node) and tests/wasm-boundary (emcc).
     const wasm = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .emscripten });
-    const check_storage = b.createModule(.{ .root_source_file = b.path("src/web_storage.zig"), .target = wasm, .optimize = .ReleaseSmall, .link_libc = true });
+    const check_storage = b.createModule(.{ .root_source_file = b.path("src/web_storage.zig"), .target = wasm, .optimize = .small, .link_libc = true });
     const check = b.addObject(.{ .name = "bindings_check", .root_module = b.createModule(.{
         .root_source_file = b.path("tests/bindings_check.zig"),
         .target = wasm,
-        .optimize = .ReleaseSmall,
+        .optimize = .small,
         .link_libc = true,
         .imports = &.{.{ .name = "storage", .module = check_storage }},
     }) });
