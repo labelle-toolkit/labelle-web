@@ -50,7 +50,7 @@ pub fn hashFile(io: std.Io, path: []const u8) ![64]u8 {
     return std.fmt.bytesToHex(digest, .lower);
 }
 pub fn checkArchiveDestination(a: std.mem.Allocator, io: std.Io, output: []const u8, ownership: Ownership) !void {
-    const path = try std.fmt.allocPrint(a, "{s}.zip", .{trimTrailingSeps(output)});
+    const path = try a.print("{s}.zip", .{trimTrailingSeps(output)});
     defer a.free(path);
     const stat = std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false }) catch |err| switch (err) {
         error.FileNotFound => return,

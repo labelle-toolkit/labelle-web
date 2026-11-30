@@ -435,12 +435,12 @@ fn printReport(items: []const FileReport, opts: Options, wasm_opt_ran: bool, zip
 fn formatSize(buf: []u8, bytes: u64) []const u8 {
     if (bytes >= 1024 * 1024) {
         const mb = @as(f64, @floatFromInt(bytes)) / (1024.0 * 1024.0);
-        return std.fmt.bufPrint(buf, "{d:.1} MB", .{mb}) catch "?";
+        return std.mem.print(buf, "{d:.1} MB", .{mb}) catch "?";
     }
     if (bytes >= 1024) {
-        return std.fmt.bufPrint(buf, "{d} KB", .{bytes / 1024}) catch "?";
+        return std.mem.print(buf, "{d} KB", .{bytes / 1024}) catch "?";
     }
-    return std.fmt.bufPrint(buf, "{d} B", .{bytes}) catch "?";
+    return std.mem.print(buf, "{d} B", .{bytes}) catch "?";
 }
 
 // ── Tests ───────────────────────────────────────────────────────────

@@ -61,7 +61,7 @@ pub fn activatePackages(a: std.mem.Allocator, io: std.Io, runner: Runner, target
             std.debug.print("labelle-web: the fetched emsdk {s} is not activated for {s} and LABELLE_OFFLINE is set\n", .{ pkg, version });
             return error.EmsdkNotInstalledOffline;
         }
-        const lock_path = try std.fmt.allocPrint(a, "{s}" ++ sep ++ "{x}.lock", .{ locks, std.hash.Wyhash.hash(0, pkg) });
+        const lock_path = try a.print("{s}" ++ sep ++ "{x}.lock", .{ locks, std.hash.Wyhash.hash(0, pkg) });
         const lock = cwd.createFile(io, lock_path, .{ .truncate = false, .lock = .exclusive }) catch |err| {
             std.debug.print("labelle-web: could not lock {s}: {s}\n", .{ lock_path, @errorName(err) });
             return error.EmsdkInstallLockFailed;
@@ -116,24 +116,24 @@ pub const default_backend = "bgfx";
 pub fn projectBackend(a: std.mem.Allocator, io: std.Io, project_dir: []const u8) ![]const u8 {
     const path = try std.fs.path.join(a, &.{ project_dir, "project.labelle" });
     const text = std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 20)) catch return default_backend;
-    return backendFromZon(a, try a.dupeZ(u8, text)) orelse default_backend;
+    return backendFromZon(a, try a.dupeSentinel(u8, text, 0)) orelse default_backend;
 }
 
 /// The top-level `.backend` enum literal of a ZON struct literal, if any.
 /// `a` should be an arena: the parse trees are not freed.
 fn backendFromZon(a: std.mem.Allocator, source: [:0]const u8) ?[]const u8 {
-    const tree = std.zig.Ast.parse(a, source, .zon) catch return null;
+    const tree = std.zig.Ast.parse(a, source, .{ .mode = .zon }) catch return null;
     if (tree.errors.len != 0) return null;
     const zoir = std.zig.ZonGen.generate(a, tree, .{}) catch return null;
     if (zoir.hasCompileErrors()) return null;
-    const fields = switch (std.zig.Zoir.Node.Index.root.get(zoir)) {
+    const fields = switch (std.zig.Zoir.Node.Index.root.get(&zoir)) {
         .struct_literal => |s| s,
         else => return null,
     };
     for (fields.names, 0..) |name, i| {
-        if (!std.mem.eql(u8, name.get(zoir), "backend")) continue;
-        return switch (fields.vals.at(@intCast(i)).get(zoir)) {
-            .enum_literal => |lit| a.dupe(u8, lit.get(zoir)) catch null,
+        if (!std.mem.eql(u8, name.get(&zoir), "backend")) continue;
+        return switch (fields.vals.at(@intCast(i)).get(&zoir)) {
+            .enum_literal => |lit| a.dupe(u8, lit.get(&zoir)) catch null,
             else => null,
         };
     }
@@ -144,7 +144,7 @@ fn backendFromZon(a: std.mem.Allocator, source: [:0]const u8) ?[]const u8 {
 /// `target` uses, as the CLI names it.
 pub fn selectedTargetDir(a: std.mem.Allocator, io: std.Io, project_dir: []const u8, target: []const u8) ![]const u8 {
     const backend = try projectBackend(a, io, project_dir);
-    return std.fs.path.join(a, &.{ project_dir, ".labelle", try std.fmt.allocPrint(a, "{s}_{s}", .{ backend, target }) });
+    return std.fs.path.join(a, &.{ project_dir, ".labelle", try a.print("{s}_{s}", .{ backend, target }) });
 }
 
 test "projectBackend reads .backend, ignoring comments, else the default" {
@@ -189,7 +189,8 @@ fn zonEmsdkHash(a: std.mem.Allocator, io: std.Io, target_dir: []const u8) !?[]co
     const raw = std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 20)) catch return null;
     const Shape = struct { dependencies: ?struct { emsdk: ?struct { hash: []const u8 = "" } = null } = null };
     @setEvalBranchQuota(10000);
-    const parsed = std.zon.parse.fromSliceAlloc(Shape, a, try a.dupeZ(u8, raw), null, .{ .ignore_unknown_fields = true }) catch return null;
+    var diagnostics: std.zon.parse.Diagnostics = undefined;
+    const parsed = std.zon.parse.fromSlice(Shape, .{ .gpa = a, .arena = a, .source = try a.dupeSentinel(u8, raw, 0), .diagnostics = &diagnostics, .ignore_unknown_fields = true }) catch return null;
     const hash = (parsed.dependencies orelse return null).emsdk orelse return null;
     if (hash.hash.len == 0) return null;
     for (hash.hash) |c| switch (c) {

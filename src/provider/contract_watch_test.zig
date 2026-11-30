@@ -54,7 +54,7 @@ test "1.3.0 wire: run.watch is written null or set and read back; a 1.2.0 wire n
     var plain = runHook(parsed.value, "1.3.0", .replace);
     const plain_wire = try std.json.Stringify.valueAlloc(a, plain, .{});
     defer a.free(plain_wire);
-    try std.testing.expect(std.mem.indexOf(u8, plain_wire, "\"watch\":null") != null);
+    try std.testing.expect(std.mem.find(u8, plain_wire, "\"watch\":null") != null);
     const plain_back = try contract.parseContext(a, plain_wire, true);
     defer plain_back.deinit();
     try std.testing.expect(plain_back.value.run.?.watch == null);
@@ -79,7 +79,7 @@ test "1.3.0 wire: run.watch is written null or set and read back; a 1.2.0 wire n
     const older = runHook(parsed.value, "1.2.0", .replace);
     const older_wire = try std.json.Stringify.valueAlloc(a, older, .{});
     defer a.free(older_wire);
-    try std.testing.expect(std.mem.indexOf(u8, older_wire, "watch") == null);
+    try std.testing.expect(std.mem.find(u8, older_wire, "watch") == null);
     (try contract.parseContext(a, older_wire, true)).deinit();
     const smuggled = try std.mem.replaceOwned(u8, a, older_wire, "\"timeout_ms\":null", "\"timeout_ms\":null,\"watch\":null");
     defer a.free(smuggled);

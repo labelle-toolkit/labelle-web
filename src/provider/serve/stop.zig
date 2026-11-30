@@ -30,7 +30,7 @@ const testBindFreePort = @import("test_support.zig").testBindFreePort;
 
 /// Register the stop handler for this process. Idempotent.
 pub fn installCancelHandler() void {
-    if (builtin.os.tag == .windows) {
+    if (builtin.target.os.tag == .windows) {
         _ = SetConsoleCtrlHandler(consoleCtrl, .TRUE);
     } else {
         var act: std.posix.Sigaction = .{

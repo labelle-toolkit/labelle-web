@@ -189,13 +189,13 @@ pub const RunContext = struct {
     pub fn validate(self: RunContext) !void {
         for (self.env, 0..) |entry, i| {
             if (!envName(entry.name)) return error.InvalidRunEnv;
-            if (std.mem.indexOfScalar(u8, entry.value, 0) != null) return error.InvalidRunEnv;
+            if (std.mem.findScalar(u8, entry.value, 0) != null) return error.InvalidRunEnv;
             for (self.env[0..i]) |previous| {
                 if (std.mem.eql(u8, previous.name, entry.name)) return error.InvalidRunEnv;
             }
         }
         for (self.args) |arg| {
-            if (std.mem.indexOfScalar(u8, arg, 0) != null) return error.InvalidRunArgument;
+            if (std.mem.findScalar(u8, arg, 0) != null) return error.InvalidRunArgument;
         }
         if (self.watch) |w| try w.validate();
         if (self.outcome_file) |path| try absolute(path);
@@ -381,12 +381,12 @@ pub const Context = struct {
     /// rather than written as null.
     pub fn jsonStringify(self: Context, jws: anytype) !void {
         try jws.beginObject();
-        inline for (std.meta.fields(Context)) |field| {
-            const value = @field(self, field.name);
-            const optional = comptime std.mem.eql(u8, field.name, "build_number") or std.mem.eql(u8, field.name, "run");
-            const run_gated = comptime std.mem.eql(u8, field.name, "target_dir");
-            const toolchain_gated = comptime std.mem.eql(u8, field.name, "cache_dir") or std.mem.eql(u8, field.name, "env_file");
-            const final_step_gated = comptime std.mem.eql(u8, field.name, "final_step");
+        inline for (@typeInfo(Context).@"struct".field_names) |name| {
+            const value = @field(self, name);
+            const optional = comptime std.mem.eql(u8, name, "build_number") or std.mem.eql(u8, name, "run");
+            const run_gated = comptime std.mem.eql(u8, name, "target_dir");
+            const toolchain_gated = comptime std.mem.eql(u8, name, "cache_dir") or std.mem.eql(u8, name, "env_file");
+            const final_step_gated = comptime std.mem.eql(u8, name, "final_step");
             const write = if (optional)
                 value != null
             else if (run_gated)
@@ -398,8 +398,8 @@ pub const Context = struct {
             else
                 true;
             if (write) {
-                try jws.objectField(field.name);
-                if (comptime std.mem.eql(u8, field.name, "run")) {
+                try jws.objectField(name);
+                if (comptime std.mem.eql(u8, name, "run")) {
                     try value.?.write(jws, self.contract_version);
                 } else try jws.write(value);
             }
@@ -469,7 +469,7 @@ pub const Tool = struct {
         if (!identifier(self.build_step)) return error.InvalidBuildStep;
         const path = self.executable;
         if (!std.mem.startsWith(u8, path, "bin/") or path.len <= 4) return error.InvalidExecutable;
-        if (std.mem.indexOfAny(u8, path, "\\:\x00") != null) return error.InvalidExecutable;
+        if (std.mem.findAny(u8, path, "\\:\x00") != null) return error.InvalidExecutable;
         var parts = std.mem.splitScalar(u8, path, '/');
         while (parts.next()) |part| {
             if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, ".."))
@@ -547,7 +547,7 @@ pub fn identifier(value: []const u8) bool {
 /// and regardless of extension (`nul.zig` is still the NUL device), so a
 /// path component that is one extracts on Unix but fails on Windows.
 pub fn windowsReservedDeviceName(part: []const u8) bool {
-    const stem = part[0 .. std.mem.indexOfScalar(u8, part, '.') orelse part.len];
+    const stem = part[0 .. std.mem.findScalar(u8, part, '.') orelse part.len];
     for ([_][]const u8{ "con", "prn", "aux", "nul", "conin$", "conout$" }) |device| {
         if (std.ascii.eqlIgnoreCase(stem, device)) return true;
     }
@@ -563,10 +563,10 @@ pub fn targetName(value: []const u8) bool {
 }
 
 fn absolute(path: []const u8) !void {
-    if (std.mem.indexOfScalar(u8, path, 0) != null or !std.fs.path.isAbsolute(path))
+    if (std.mem.findScalar(u8, path, 0) != null or !std.fs.path.isAbsolute(path))
         return error.InvalidPath;
     // A rooted /path still depends on the current drive on Windows.
-    if (@import("builtin").os.tag == .windows and !windowsVolumeQualified(path)) return error.InvalidPath;
+    if (@import("builtin").target.os.tag == .windows and !windowsVolumeQualified(path)) return error.InvalidPath;
 }
 
 /// Windows paths must name their volume: `X:\...` or a UNC `\\server\share...`.
@@ -574,13 +574,13 @@ fn absolute(path: []const u8) !void {
 pub fn windowsVolumeQualified(path: []const u8) bool {
     const seps = "/\\";
     const drive = path.len >= 3 and std.ascii.isAlphabetic(path[0]) and path[1] == ':' and
-        std.mem.indexOfScalar(u8, seps, path[2]) != null;
+        std.mem.findScalar(u8, seps, path[2]) != null;
     if (drive) return true;
-    if (path.len < 2 or std.mem.indexOfScalar(u8, seps, path[0]) == null or std.mem.indexOfScalar(u8, seps, path[1]) == null)
+    if (path.len < 2 or std.mem.findScalar(u8, seps, path[0]) == null or std.mem.findScalar(u8, seps, path[1]) == null)
         return false;
     // std classifies bare `//` and `//server` as absolute; a share needs both a
     // non-empty server and a non-empty share name to address anything.
-    const server_end = std.mem.indexOfAnyPos(u8, path, 2, seps) orelse return false;
+    const server_end = std.mem.findAnyPos(u8, path, 2, seps) orelse return false;
     if (server_end == 2) return false;
     var rest = std.mem.tokenizeAny(u8, path[server_end + 1 ..], seps);
     return rest.next() != null;
@@ -593,7 +593,7 @@ test {
     _ = @import("contract_outcome_test.zig");
 }
 
-pub const fixture = if (@import("builtin").os.tag == .windows)
+pub const fixture = if (@import("builtin").target.os.tag == .windows)
     @embedFile("provider_contract/projectless-windows.json")
 else
     @embedFile("provider_contract/projectless.json");
@@ -659,7 +659,7 @@ test "context rejects relative paths and command hook metadata" {
     value = parsed.value;
     value.optimize = .ReleaseFast;
     try std.testing.expectError(error.InvalidProjectlessContext, value.validate(false));
-    if (@import("builtin").os.tag == .windows) {
+    if (@import("builtin").target.os.tag == .windows) {
         for ([_][]const u8{ "/current-drive-relative", "//", "//server", "//server/" }) |path| {
             value = parsed.value;
             value.output_dir = path;
@@ -747,8 +747,8 @@ test "build_number is optional on the wire and only for bundle hooks" {
     try std.testing.expect(parsed.value.build_number == null);
     const plain = try std.json.Stringify.valueAlloc(std.testing.allocator, parsed.value, .{});
     defer std.testing.allocator.free(plain);
-    try std.testing.expect(std.mem.indexOf(u8, plain, "build_number") == null);
-    try std.testing.expect(std.mem.indexOf(u8, plain, "\"target\":null") != null);
+    try std.testing.expect(std.mem.find(u8, plain, "build_number") == null);
+    try std.testing.expect(std.mem.find(u8, plain, "\"target\":null") != null);
     // Present on a command: refused.
     var value = parsed.value;
     value.contract_version = "1.2.0";

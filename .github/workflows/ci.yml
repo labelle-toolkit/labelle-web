@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
       - name: zig fmt --check
         run: zig fmt --check .
       - name: zig build
@@ -71,7 +71,7 @@ jobs:
           node-version: 20
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
       - name: Cache emsdk
         uses: actions/cache@v4
         with:
@@ -119,7 +119,7 @@ jobs:
           persist-credentials: false
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -152,7 +152,7 @@ jobs:
           persist-credentials: false
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
       - uses: actions/setup-python@v5
         id: py
         with:
@@ -203,7 +203,7 @@ jobs:
       # by that CLI into the clean LABELLE_HOME.
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
       - uses: actions/setup-python@v5
         id: py
         with:

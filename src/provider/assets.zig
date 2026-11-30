@@ -151,8 +151,8 @@ pub fn preflight(a: std.mem.Allocator, io: std.Io, output_path: []const u8, proj
 }
 // Provenance is input, not authority to remove runtime or source files.
 fn validateSavedPath(path: []const u8) !void {
-    const windows = @import("builtin").os.tag == .windows;
-    if (path.len == 0 or std.fs.path.isAbsolute(path) or std.mem.indexOfScalar(u8, path, 0) != null or (windows and std.mem.indexOfScalar(u8, path, ':') != null)) return error.InvalidAssetProvenance;
+    const windows = @import("builtin").target.os.tag == .windows;
+    if (path.len == 0 or std.fs.path.isAbsolute(path) or std.mem.findScalar(u8, path, 0) != null or (windows and std.mem.findScalar(u8, path, ':') != null)) return error.InvalidAssetProvenance;
     var parts = std.mem.splitAny(u8, path, if (windows) "/\\" else "/");
     var root = true;
     while (parts.next()) |part| {
@@ -273,7 +273,7 @@ fn invalidateCompressed(a: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, name:
 }
 
 fn within(child: []const u8, parent: []const u8) bool {
-    const prefix = if (@import("builtin").os.tag == .windows) std.ascii.startsWithIgnoreCase(child, parent) else std.mem.startsWith(u8, child, parent);
+    const prefix = if (@import("builtin").target.os.tag == .windows) std.ascii.startsWithIgnoreCase(child, parent) else std.mem.startsWith(u8, child, parent);
     return prefix and (child.len == parent.len or (child.len > parent.len and (std.fs.path.isSep(parent[parent.len - 1]) or std.fs.path.isSep(child[parent.len]))));
 }
 
@@ -337,8 +337,8 @@ fn copy(a: std.mem.Allocator, io: std.Io, src: std.Io.Dir, dst: std.Io.Dir, pref
 /// since staging; a differing digest belongs to that newer build and survives.
 /// Resolve one component at a time without following symlinks from stale state.
 fn removeStale(a: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, path: []const u8, digest: [64]u8) !void {
-    if (path.len == 0 or std.fs.path.isAbsolute(path) or (@import("builtin").os.tag == .windows and std.mem.indexOfScalar(u8, path, ':') != null)) return error.InvalidAssetProvenance;
-    const sep = std.mem.indexOfAny(u8, path, if (@import("builtin").os.tag == .windows) "/\\" else "/");
+    if (path.len == 0 or std.fs.path.isAbsolute(path) or (@import("builtin").target.os.tag == .windows and std.mem.findScalar(u8, path, ':') != null)) return error.InvalidAssetProvenance;
+    const sep = std.mem.findAny(u8, path, if (@import("builtin").target.os.tag == .windows) "/\\" else "/");
     const head = path[0 .. sep orelse path.len];
     if (head.len == 0 or std.mem.eql(u8, head, ".") or std.mem.eql(u8, head, "..")) return error.InvalidAssetProvenance;
     const st = dir.statFile(io, head, .{ .follow_symlinks = false }) catch |err| switch (err) {
@@ -360,8 +360,8 @@ fn removeStale(a: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, path: []const 
 }
 /// Remove only an empty recorded directory, never following a stale alias.
 fn removeEmptyOwnedDir(io: std.Io, dir: std.Io.Dir, path: []const u8) !void {
-    if (path.len == 0 or std.fs.path.isAbsolute(path) or (@import("builtin").os.tag == .windows and std.mem.indexOfScalar(u8, path, ':') != null)) return error.InvalidAssetProvenance;
-    const sep = std.mem.indexOfAny(u8, path, if (@import("builtin").os.tag == .windows) "/\\" else "/");
+    if (path.len == 0 or std.fs.path.isAbsolute(path) or (@import("builtin").target.os.tag == .windows and std.mem.findScalar(u8, path, ':') != null)) return error.InvalidAssetProvenance;
+    const sep = std.mem.findAny(u8, path, if (@import("builtin").target.os.tag == .windows) "/\\" else "/");
     const head = path[0 .. sep orelse path.len];
     if (head.len == 0 or std.mem.eql(u8, head, ".") or std.mem.eql(u8, head, "..")) return error.InvalidAssetProvenance;
     const st = dir.statFile(io, head, .{ .follow_symlinks = false }) catch |err| switch (err) {

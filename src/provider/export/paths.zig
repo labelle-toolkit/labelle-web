@@ -5,7 +5,7 @@ const builtin = @import("builtin");
 /// Path-boundary equality, case-insensitive on Windows (whose
 /// filesystems are case-insensitive).
 pub fn pathEql(a: []const u8, b: []const u8) bool {
-    return if (builtin.os.tag == .windows)
+    return if (builtin.target.os.tag == .windows)
         std.ascii.eqlIgnoreCase(a, b)
     else
         std.mem.eql(u8, a, b);
@@ -67,7 +67,7 @@ test "pathIsWithin: nesting detection" {
 }
 
 test "pathIsWithin: Windows backslash + case-insensitive nesting" {
-    if (builtin.os.tag != .windows) return error.SkipZigTest;
+    if (builtin.target.os.tag != .windows) return error.SkipZigTest;
     const a = std.testing.allocator;
     // Backslash + mixed separators normalize to the same tree.
     try std.testing.expect(try pathIsWithin(a, "web\\out", "web"));

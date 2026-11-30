@@ -44,7 +44,7 @@ pub fn ensureManaged(a: std.mem.Allocator, io: std.Io, runner: Runner, cache_dir
     }
     const parent = std.fs.path.dirname(dir).?;
     try cwd.createDirPath(io, parent);
-    const lock_path = try std.fmt.allocPrint(a, "{s}.lock", .{dir});
+    const lock_path = try a.print("{s}.lock", .{dir});
     const lock = cwd.createFile(io, lock_path, .{ .truncate = false, .lock = .exclusive }) catch |err| {
         std.debug.print("labelle-web: could not lock {s}: {s}\n", .{ lock_path, @errorName(err) });
         return error.EmsdkInstallLockFailed;
@@ -57,12 +57,12 @@ pub fn ensureManaged(a: std.mem.Allocator, io: std.Io, runner: Runner, cache_dir
     }
     // Holding the lock: any staging sibling is an interrupted install's.
     const base = std.fs.path.basename(dir);
-    const stale_prefix = try std.fmt.allocPrint(a, "{s}.tmp-", .{base});
+    const stale_prefix = try a.print("{s}.tmp-", .{base});
     removeStale(a, io, parent, stale_prefix);
 
     var rnd: [8]u8 = undefined;
     io.random(&rnd);
-    const staging = try std.fmt.allocPrint(a, "{s}.tmp-{x}", .{ dir, std.mem.readInt(u64, &rnd, .little) });
+    const staging = try a.print("{s}.tmp-{x}", .{ dir, std.mem.readInt(u64, &rnd, .little) });
     defer cwd.deleteTree(io, staging) catch {};
 
     std.debug.print("labelle-web: installing emsdk {s} into {s}\n", .{ version, dir });
@@ -85,7 +85,7 @@ pub fn ensureManaged(a: std.mem.Allocator, io: std.Io, runner: Runner, cache_dir
 
     try activateIn(a, io, runner, staging, version, python);
     const marker = try std.fs.path.join(a, &.{ staging, marker_name });
-    const record = try std.fmt.allocPrint(a, "{{\"layout\":\"{s}\",\"version\":\"{s}\",\"commit\":\"{s}\",\"host\":\"{s}\"}}\n", .{ layout, version, pinnedCommit(version) orelse "tag", host_key });
+    const record = try a.print("{{\"layout\":\"{s}\",\"version\":\"{s}\",\"commit\":\"{s}\",\"host\":\"{s}\"}}\n", .{ layout, version, pinnedCommit(version) orelse "tag", host_key });
     try cwd.writeFile(io, .{ .sub_path = marker, .data = record });
     // An incomplete tree at the destination (no marker) is absent.
     cwd.deleteTree(io, dir) catch {};
@@ -143,7 +143,7 @@ test "ensureManaged installs once, verifies the commit and leaves no staging" {
     var parent = try std.Io.Dir.cwd().openDir(testing.io, std.fs.path.dirname(dir).?, .{ .iterate = true });
     defer parent.close(testing.io);
     var it = parent.iterate();
-    while (try it.next(testing.io)) |entry| try testing.expect(std.mem.indexOf(u8, entry.name, ".tmp-") == null);
+    while (try it.next(testing.io)) |entry| try testing.expect(std.mem.find(u8, entry.name, ".tmp-") == null);
     // The plan now reports it ready, as the managed source.
     const p = try plan(a, testing.io, try inputs(&t, .{}, null));
     try testing.expectEqual(Source.managed, p.ready.source);
@@ -176,7 +176,7 @@ test "ensureManaged treats a tree without the marker as absent and clears stale 
     // a staging sibling left behind.
     try Fake.touch(testing.io, a, &.{ dir, emcc_rel });
     try Fake.touch(testing.io, a, &.{ dir, em_config_name });
-    const stale = try std.fmt.allocPrint(a, "{s}.tmp-dead", .{dir});
+    const stale = try a.print("{s}.tmp-dead", .{dir});
     try Fake.touch(testing.io, a, &.{ stale, "partial" });
     var fake: Fake = .{};
     _ = try ensureManaged(a, testing.io, fake.runner(), cache, default_version, false, null);

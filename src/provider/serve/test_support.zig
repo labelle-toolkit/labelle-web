@@ -96,6 +96,6 @@ pub fn testGet(io: std.Io, alloc: std.mem.Allocator, server: *std.Io.net.Server,
 }
 
 pub fn testBody(resp: []const u8) []const u8 {
-    const at = std.mem.indexOf(u8, resp, "\r\n\r\n") orelse return resp;
+    const at = std.mem.find(u8, resp, "\r\n\r\n") orelse return resp;
     return resp[at + 4 ..];
 }

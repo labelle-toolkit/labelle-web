@@ -103,7 +103,7 @@ pub fn parse(a: std.mem.Allocator, bytes: []const u8) !Settings {
 /// directory: letters, digits, `.`, `_`, `-`; no leading `-`, no `..`.
 pub fn safeVersion(v: []const u8) bool {
     if (v.len == 0 or v.len > 64 or v[0] == '-') return false;
-    if (std.mem.indexOf(u8, v, "..") != null) return false;
+    if (std.mem.find(u8, v, "..") != null) return false;
     for (v) |c| switch (c) {
         '0'...'9', 'a'...'z', 'A'...'Z', '.', '_', '-' => {},
         else => return false,

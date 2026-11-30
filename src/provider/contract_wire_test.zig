@@ -107,7 +107,7 @@ test "1.2.0 wire: written and read back; key presence follows the wire" {
     value.run = .{ .env = &env, .args = &.{ "a", "b" }, .timeout_ms = null };
     const wire = try std.json.Stringify.valueAlloc(a, value, .{});
     defer a.free(wire);
-    try std.testing.expect(std.mem.indexOf(u8, wire, "\"timeout_ms\":null") != null);
+    try std.testing.expect(std.mem.find(u8, wire, "\"timeout_ms\":null") != null);
     const back = try parseContext(a, wire, true);
     defer back.deinit();
     try std.testing.expectEqualStrings(value.package_dir, back.value.target_dir.?);
@@ -121,8 +121,8 @@ test "1.2.0 wire: written and read back; key presence follows the wire" {
     command.contract_version = "1.2.0";
     const command_wire = try std.json.Stringify.valueAlloc(a, command, .{});
     defer a.free(command_wire);
-    try std.testing.expect(std.mem.indexOf(u8, command_wire, "\"target_dir\":null") != null);
-    try std.testing.expect(std.mem.indexOf(u8, command_wire, "\"run\":") == null);
+    try std.testing.expect(std.mem.find(u8, command_wire, "\"target_dir\":null") != null);
+    try std.testing.expect(std.mem.find(u8, command_wire, "\"run\":") == null);
     (try parseContext(a, command_wire, false)).deinit();
     const omitted = try std.mem.replaceOwned(u8, a, command_wire, ",\"target_dir\":null", "");
     defer a.free(omitted);
@@ -132,7 +132,7 @@ test "1.2.0 wire: written and read back; key presence follows the wire" {
     older.contract_version = "1.1.0";
     const older_wire = try std.json.Stringify.valueAlloc(a, older, .{});
     defer a.free(older_wire);
-    try std.testing.expect(std.mem.indexOf(u8, older_wire, "target_dir") == null);
+    try std.testing.expect(std.mem.find(u8, older_wire, "target_dir") == null);
     const smuggled = try std.mem.replaceOwned(u8, a, older_wire, "\"progress\":\"json\"", "\"progress\":\"json\",\"target_dir\":null");
     defer a.free(smuggled);
     try std.testing.expect(!std.mem.eql(u8, older_wire, smuggled));
@@ -235,7 +235,7 @@ test "1.3.0 wire: keys are written and read back; a 1.2.0 decoder refuses them" 
     command.cache_dir = command.output_dir;
     const command_wire = try std.json.Stringify.valueAlloc(a, command, .{});
     defer a.free(command_wire);
-    try std.testing.expect(std.mem.indexOf(u8, command_wire, "\"env_file\":null") != null);
+    try std.testing.expect(std.mem.find(u8, command_wire, "\"env_file\":null") != null);
     (try parseContext(a, command_wire, false)).deinit();
     const no_env = try std.mem.replaceOwned(u8, a, command_wire, ",\"env_file\":null", "");
     defer a.free(no_env);
@@ -246,8 +246,8 @@ test "1.3.0 wire: keys are written and read back; a 1.2.0 decoder refuses them" 
     older.contract_version = "1.2.0";
     const older_wire = try std.json.Stringify.valueAlloc(a, older, .{});
     defer a.free(older_wire);
-    try std.testing.expect(std.mem.indexOf(u8, older_wire, "cache_dir") == null);
-    try std.testing.expect(std.mem.indexOf(u8, older_wire, "env_file") == null);
+    try std.testing.expect(std.mem.find(u8, older_wire, "cache_dir") == null);
+    try std.testing.expect(std.mem.find(u8, older_wire, "env_file") == null);
     // A null is caught by the key check, a value by validation.
     const cases = [_]struct { extra: []const u8, err: anyerror }{
         .{ .extra = ",\"env_file\":null", .err = error.UnknownField },

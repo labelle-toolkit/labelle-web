@@ -119,7 +119,7 @@ pub fn handleConnection(
 
     // Strip URL query/fragment before decoding; an encoded '?' belongs to
     // the filename. Validate the decoded path so encoded traversal is refused.
-    const path_end = std.mem.indexOfAny(u8, request.head.target, "?#") orelse request.head.target.len;
+    const path_end = std.mem.findAny(u8, request.head.target, "?#") orelse request.head.target.len;
     const encoded = try allocator.dupe(u8, request.head.target[0..path_end]);
     defer allocator.free(encoded);
     const rel = resolvePath(std.Uri.percentDecodeInPlace(encoded));
@@ -137,7 +137,7 @@ pub fn handleConnection(
     if (watch_state != null and watch_state.?.session != null and std.mem.eql(u8, rel.?, livereload_rel)) {
         const version = if (watch_state) |ws| ws.version.load(.acquire) else 0;
         var buf: [24]u8 = undefined;
-        const vbody = std.fmt.bufPrint(&buf, "{d}", .{version}) catch "0";
+        const vbody = std.mem.print(&buf, "{d}", .{version}) catch "0";
         try request.respond(vbody, .{
             .status = .ok,
             .extra_headers = &.{
@@ -198,13 +198,13 @@ pub fn handleConnection(
         };
         defer allocator.free(root);
         const parent = std.fs.path.dirname(actual) orelse "";
-        const at_root = if (builtin.os.tag == .windows) std.ascii.eqlIgnoreCase(parent, root) else std.mem.eql(u8, parent, root);
+        const at_root = if (builtin.target.os.tag == .windows) std.ascii.eqlIgnoreCase(parent, root) else std.mem.eql(u8, parent, root);
         if (at_root and std.ascii.eqlIgnoreCase(std.fs.path.basename(actual), @import("../assets.zig").state_file)) {
             try request.respond("403 Forbidden\n", .{ .status = .forbidden });
             return;
         }
 
-        const prefix = if (builtin.os.tag == .windows) std.ascii.startsWithIgnoreCase(actual, root) else std.mem.startsWith(u8, actual, root);
+        const prefix = if (builtin.target.os.tag == .windows) std.ascii.startsWithIgnoreCase(actual, root) else std.mem.startsWith(u8, actual, root);
         if (prefix and (actual.len == root.len or (actual.len > root.len and (std.fs.path.isSep(root[root.len - 1]) or std.fs.path.isSep(actual[root.len]))))) contained = true;
     }
     if (!contained) {
@@ -314,7 +314,7 @@ test "handleConnection: serves a file, 404s a miss, 400s traversal" {
         var r = s.reader(io, &rbuf);
         const resp = try r.interface.allocRemaining(alloc, .unlimited);
         defer alloc.free(resp);
-        try std.testing.expect(std.mem.indexOf(u8, resp, case.want) != null);
+        try std.testing.expect(std.mem.find(u8, resp, case.want) != null);
     }
 }
 
@@ -338,9 +338,9 @@ test "handleConnection: root prefers the project web/index.html shell" {
 
     const resp = try testRootRequest(io, alloc, web_dir, project_web_dir);
     defer alloc.free(resp);
-    try std.testing.expect(std.mem.indexOf(u8, resp, "200") != null);
-    try std.testing.expect(std.mem.indexOf(u8, resp, "clean shell") != null);
-    try std.testing.expect(std.mem.indexOf(u8, resp, "emcc shell") == null);
+    try std.testing.expect(std.mem.find(u8, resp, "200") != null);
+    try std.testing.expect(std.mem.find(u8, resp, "clean shell") != null);
+    try std.testing.expect(std.mem.find(u8, resp, "emcc shell") == null);
 }
 
 test "handleConnection: root falls back to game.html when no project shell" {
@@ -361,8 +361,8 @@ test "handleConnection: root falls back to game.html when no project shell" {
 
     const resp = try testRootRequest(io, alloc, web_dir, project_web_dir);
     defer alloc.free(resp);
-    try std.testing.expect(std.mem.indexOf(u8, resp, "200") != null);
-    try std.testing.expect(std.mem.indexOf(u8, resp, "emcc shell") != null);
+    try std.testing.expect(std.mem.find(u8, resp, "200") != null);
+    try std.testing.expect(std.mem.find(u8, resp, "emcc shell") != null);
 }
 
 test "handleConnection: root prefers a build-emitted index.html over game.html" {
@@ -378,9 +378,9 @@ test "handleConnection: root prefers a build-emitted index.html over game.html" 
 
     const resp = try testRootRequest(io, alloc, web_dir, null);
     defer alloc.free(resp);
-    try std.testing.expect(std.mem.indexOf(u8, resp, "200") != null);
-    try std.testing.expect(std.mem.indexOf(u8, resp, "build index") != null);
-    try std.testing.expect(std.mem.indexOf(u8, resp, "emcc shell") == null);
+    try std.testing.expect(std.mem.find(u8, resp, "200") != null);
+    try std.testing.expect(std.mem.find(u8, resp, "build index") != null);
+    try std.testing.expect(std.mem.find(u8, resp, "emcc shell") == null);
 }
 
 test "handleConnection: root 404s when neither a shell nor game.html exists" {
@@ -394,7 +394,7 @@ test "handleConnection: root 404s when neither a shell nor game.html exists" {
 
     const resp = try testRootRequest(io, alloc, web_dir, null);
     defer alloc.free(resp);
-    try std.testing.expect(std.mem.indexOf(u8, resp, "404") != null);
+    try std.testing.expect(std.mem.find(u8, resp, "404") != null);
 }
 
 test "handleConnection: a watch session seeds the reload client with the served generation" {
@@ -420,7 +420,7 @@ test "handleConnection: a watch session seeds the reload client with the served 
     // The page is served at generation 1 and says so.
     const page = try testGet(io, alloc, &server, bound.port, root, &wstate, "/");
     defer alloc.free(page);
-    try std.testing.expect(std.mem.indexOf(u8, page, "var current = \"1\";") != null);
+    try std.testing.expect(std.mem.find(u8, page, "var current = \"1\";") != null);
     // The race: generation 2 is published before the page's first poll.
     wstate.version.store(2, .release);
     const polled = try testGet(io, alloc, &server, bound.port, root, &wstate, "/__labelle_livereload");
@@ -428,8 +428,8 @@ test "handleConnection: a watch session seeds the reload client with the served 
     try std.testing.expectEqualStrings("2", testBody(polled));
     // The client compares with its seed, never adopts the first answer as
     // its baseline: "2" !== "1" reloads the page.
-    try std.testing.expect(std.mem.indexOf(u8, page, "current === null") == null);
-    try std.testing.expect(std.mem.indexOf(u8, page, "if (v !== current) { location.reload(); return; }") != null);
+    try std.testing.expect(std.mem.find(u8, page, "current === null") == null);
+    try std.testing.expect(std.mem.find(u8, page, "if (v !== current) { location.reload(); return; }") != null);
 }
 
 test "handleConnection: run options reach the page right after the doctype; the endpoint stays a file outside watch" {
@@ -450,18 +450,18 @@ test "handleConnection: run options reach the page right after the doctype; the 
 
     const page = try testGet(io, alloc, &server, bound.port, root, &wstate, "/");
     defer alloc.free(page);
-    const env_at = std.mem.indexOf(u8, page, "window.LABELLE_RUN_ENV = {\"LABELLE_SCENE\":\"intro\\u003c/script>\",\"LABELLE_PROFILE\":\"1\"};").?;
-    try std.testing.expect(std.mem.startsWith(u8, page[std.mem.indexOf(u8, page, "<!doctype html>").? + "<!doctype html>".len ..], "<script>"));
-    try std.testing.expect(env_at < std.mem.indexOf(u8, page, "<html>").?);
-    try std.testing.expect(env_at < std.mem.indexOf(u8, page, "var Module={}").?);
-    try std.testing.expect(std.mem.indexOf(u8, page, "location.reload") == null);
+    const env_at = std.mem.find(u8, page, "window.LABELLE_RUN_ENV = {\"LABELLE_SCENE\":\"intro\\u003c/script>\",\"LABELLE_PROFILE\":\"1\"};").?;
+    try std.testing.expect(std.mem.startsWith(u8, page[std.mem.find(u8, page, "<!doctype html>").? + "<!doctype html>".len ..], "<script>"));
+    try std.testing.expect(env_at < std.mem.find(u8, page, "<html>").?);
+    try std.testing.expect(env_at < std.mem.find(u8, page, "var Module={}").?);
+    try std.testing.expect(std.mem.find(u8, page, "location.reload") == null);
     const asset = try testGet(io, alloc, &server, bound.port, root, &wstate, "/__labelle_livereload");
     defer alloc.free(asset);
     try std.testing.expectEqualStrings("asset", testBody(asset));
 }
 
 test "handleConnection: a watch session serves the publication output_dir names, never web_dir" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest; // symlinks need a privilege; the e2e covers junctions
+    if (builtin.target.os.tag == .windows) return error.SkipZigTest; // symlinks need a privilege; the e2e covers junctions
     const alloc = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -503,8 +503,8 @@ test "handleConnection: a watch session serves the publication output_dir names,
         var r = s.reader(io, &rbuf);
         const resp = try r.interface.allocRemaining(alloc, .unlimited);
         defer alloc.free(resp);
-        try std.testing.expect(std.mem.indexOf(u8, resp, want) != null);
-        try std.testing.expect(std.mem.indexOf(u8, resp, "half-built") == null);
+        try std.testing.expect(std.mem.find(u8, resp, want) != null);
+        try std.testing.expect(std.mem.find(u8, resp, "half-built") == null);
     }
 }
 
@@ -524,6 +524,6 @@ test "handleConnection: without --watch, HTML is served untouched and the endpoi
     const resp = try testRootRequest(io, alloc, web_dir, null);
     defer alloc.free(resp);
     // No watcher → no injected client script.
-    try std.testing.expect(std.mem.indexOf(u8, resp, "__labelle_livereload") == null);
-    try std.testing.expect(std.mem.indexOf(u8, resp, "plain") != null);
+    try std.testing.expect(std.mem.find(u8, resp, "__labelle_livereload") == null);
+    try std.testing.expect(std.mem.find(u8, resp, "plain") != null);
 }
