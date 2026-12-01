@@ -126,6 +126,7 @@ pub fn activateIn(a: std.mem.Allocator, io: std.Io, runner: Runner, root: []cons
         std.debug.print("labelle-web: emsdk {s} activated but {s} or {s} is missing under {s}\n", .{ version, emcc_rel, em_config_name, root });
         return error.EmsdkActivationIncomplete;
     }
+    if (is_windows) try emsdk.ensurePosixEmcc(a, io, root);
 }
 
 test "ensureManaged installs once, verifies the commit and leaves no staging" {
