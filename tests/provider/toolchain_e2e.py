@@ -52,7 +52,7 @@ if os.name == "nt":  # bash's `command -v zig` drops the suffix LABELLE_ZIG need
 repo = Path(__file__).resolve().parents[2]
 version = subprocess.check_output([zig, "version"], text=True).strip()
 windows = os.name == "nt"
-COMMIT = "3bcf1dcd01f040f370e10fe673a092d9ed79ebb5"
+COMMIT = "c0bb220cb6e6f4e0fabb6f6db9efd53390ef5e56"
 WASM = b"\0asm\1\0\0\0"
 
 FAKE_ASSEMBLER = r'''import json, sys, zlib
@@ -151,7 +151,7 @@ else:
 '''
 
 # `git clone ... <dest>` copies the emsdk template; `git rev-parse HEAD`
-# answers the pinned 4.0.9 commit. Every clone is logged.
+# answers the pinned 4.0.23 commit. Every clone is logged.
 FAKE_GIT = r'''import os, shutil, sys
 from pathlib import Path
 argv = sys.argv[1:]
@@ -283,7 +283,7 @@ with tempfile.TemporaryDirectory(prefix="web-030-e2e-") as temp:
         return git_log.read_text().splitlines() if git_log.exists() else []
 
     def managed_dir(home):
-        found = list((home / "providers").glob("local/*/emsdk/v1/*/4.0.9-3bcf1dcd01f0"))
+        found = list((home / "providers").glob("local/*/emsdk/v1/*/4.0.23-c0bb220cb6e6"))
         return found[0] if found else None
 
     emcc_name = "emcc.bat" if windows else "emcc"
@@ -378,7 +378,7 @@ with tempfile.TemporaryDirectory(prefix="web-030-e2e-") as temp:
     assert len(clones()) == 1
     other = make_project("offline")
     result = run(other, "build", "--platform=wasm", code=1, home=base / "home-offline", extra={"LABELLE_OFFLINE": "1"})
-    assert "emsdk 4.0.9 is not installed" in result.stderr and "LABELLE_OFFLINE" in result.stderr, result.stderr
+    assert "emsdk 4.0.23 is not installed" in result.stderr and "LABELLE_OFFLINE" in result.stderr, result.stderr
     assert "web/toolchain" in result.stderr, result.stderr
     assert len(clones()) == 1
     result = run(other, "web", "doctor", "--json", code=1, home=base / "home-offline", extra={"LABELLE_OFFLINE": "1"}, progress=None)

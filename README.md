@@ -185,7 +185,7 @@ Which emsdk, by settings `emsdk.source`:
    passed through untouched; otherwise `emsdk.root`; otherwise the
    provider-managed install, fetched on first use: `git clone --depth 1
    --branch <version>` of emscripten-core/emsdk, the pinned commit verified
-   (4.0.9 is `3bcf1dcd`; another version is trusted by tag), then `emsdk
+   (4.0.23, the default, is `c0bb220c` and 4.0.9 is `3bcf1dcd`; another version is trusted by tag), then `emsdk
    install` and `emsdk activate`.
 2. `inherited`: only the inherited `EMSDK`; `root`: only `emsdk.root`. Either
    fails instead of falling back, including when the emsdk has emcc but no
@@ -306,7 +306,7 @@ Only `schema_version` is required; the other values shown are the defaults:
 
 ```json
 { "schema_version": 1, "port": 8080, "open_browser": true, "build_dir": null,
-  "emsdk": { "version": "4.0.9", "source": "managed", "root": null },
+  "emsdk": { "version": "4.0.23", "source": "managed", "root": null },
   "export": { "platform": "none", "zip": false }, "threads": false }
 ```
 

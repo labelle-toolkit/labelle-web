@@ -44,17 +44,23 @@ const stdio = @import("stdio.zig");
 
 pub const is_windows = builtin.target.os.tag == .windows;
 
-/// The emsdk the backends' `emsdk` Zig dependency pins, and the CLI's
-/// pinned default through v2.x.
-pub const default_version = "4.0.9";
-/// The `4.0.9` tag's commit, verified after the shallow clone.
-pub const default_commit = "3bcf1dcd01f040f370e10fe673a092d9ed79ebb5";
+/// The default emsdk. 4.0.23 is the first that every web backend builds
+/// with: labelle-wgpu's browser build uses Emscripten's `emdawnwebgpu`
+/// port (emcc >= 4.0.10, laid out against 4.0.23), and labelle-assembler
+/// 0.130.0 pins the same version as its fallback `emsdk` dependency.
+pub const default_version = "4.0.23";
+/// The `4.0.23` tag's commit, verified after the shallow clone.
+pub const default_commit = "c0bb220cb6e6f4e0fabb6f6db9efd53390ef5e56";
+/// The previous default (labelle-web <= 0.6.0), still pinned for projects
+/// that set `emsdk.version = "4.0.9"`.
+const v4_0_9_commit = "3bcf1dcd01f040f370e10fe673a092d9ed79ebb5";
 pub const git_url = "https://github.com/emscripten-core/emsdk.git";
 
 /// Versions whose tag commit is pinned. Another version is fetched by tag
 /// over HTTPS and keyed `<version>-tag`.
 const pinned = [_]struct { version: []const u8, commit: []const u8 }{
     .{ .version = default_version, .commit = default_commit },
+    .{ .version = "4.0.9", .commit = v4_0_9_commit },
 };
 
 pub fn pinnedCommit(version: []const u8) ?[]const u8 {

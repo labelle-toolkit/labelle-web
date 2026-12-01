@@ -58,7 +58,7 @@ def labelle(*args, cwd, extra=None):
 
 
 def managed_installs():
-    return sorted(labelle_home.glob("providers/*/*/emsdk/v1/*/4.0.9-3bcf1dcd01f0"))
+    return sorted(labelle_home.glob("providers/*/*/emsdk/v1/*/4.0.23-c0bb220cb6e6"))
 
 
 def check_output():
@@ -88,7 +88,7 @@ if options.mode == "managed":
     assert result.returncode == 0, f"labelle build --platform=wasm failed ({result.returncode})"
     log = result.stdout + result.stderr
     assert "emsdk from managed install" in log, "the provider did not use its managed install"
-    assert "installing emsdk 4.0.9" in log, "the provider did not provision emsdk"
+    assert "installing emsdk 4.0.23" in log, "the provider did not provision emsdk"
     installs = managed_installs()
     assert len(installs) == 1, installs
     assert (installs[0] / ".labelle-web-install").is_file()

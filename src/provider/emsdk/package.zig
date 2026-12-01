@@ -260,7 +260,7 @@ test "package mode re-activates a tree activated for another version, or by some
     // Recorded 4.0.8: the same version is current, no work.
     _ = try activatePackages(a, testing.io, fake.runner(), target, cache, "4.0.8", false, null);
     try testing.expectEqual(@as(usize, 1), fake.installs);
-    // emsdk.version changed to 4.0.9: re-activated, and recorded.
+    // emsdk.version changed to the default: re-activated, and recorded.
     _ = try activatePackages(a, testing.io, fake.runner(), target, cache, default_version, false, null);
     try testing.expectEqual(@as(usize, 2), fake.installs);
     const recorded = try std.Io.Dir.cwd().readFileAlloc(testing.io, try t.path(&.{ "target", "zig-pkg", "h", package_marker_name }), a, .limited(64));
