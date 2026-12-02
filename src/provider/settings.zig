@@ -5,7 +5,7 @@
 //!
 //! ```json
 //! { "schema_version": 1, "port": 8080, "open_browser": true, "build_dir": null,
-//!   "emsdk": { "version": "4.0.9", "source": "managed", "root": null },
+//!   "emsdk": { "version": "4.0.23", "source": "managed", "root": null },
 //!   "export": { "platform": "none", "zip": false }, "threads": false }
 //! ```
 //!

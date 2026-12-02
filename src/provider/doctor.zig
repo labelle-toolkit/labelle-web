@@ -155,7 +155,7 @@ test "package mode offline: unavailable until every fetched emsdk is activated f
     try tmp.dir.writeFile(io, .{ .sub_path = "project.labelle", .data = ".{ .name = \"g\", .backend = .raylib }" });
     try testing.expect(checkEmsdk(a, io, in).ok);
     try tmp.dir.deleteFile(io, "project.labelle");
-    // Fetched but not activated for 4.0.9: still unavailable.
+    // Fetched but not activated for the default version: still unavailable.
     const pkg = ".labelle/bgfx_wasm/zig-pkg/h";
     try tmp.dir.createDirPath(io, pkg ++ "/upstream/emscripten");
     for ([_][]const u8{ emsdk.launcher_name, "emsdk.py", emsdk.em_config_name, "upstream/emscripten/" ++ emsdk.emcc_name }) |f|

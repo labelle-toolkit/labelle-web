@@ -142,8 +142,8 @@ jobs:
         # e2e.py branches on `labelle --version` (3.0.0 and later have no core
         # `wasm`; older CLIs are no longer tested).
         cli:
-          - version: 4.1.2
-            ref: 56f0d2cf5d0d4282aff6a82c9fbb05e389b9eb0f
+          - version: 5.0.0
+            ref: a981c30e08acc6d73ee39d8832b73d03f410e6e0
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -208,11 +208,11 @@ jobs:
         id: py
         with:
           python-version: '3.12'
-      # labelle-cli v4.1.2 (the latest release, same pin as the provider job).
+      # labelle-cli v5.0.0 (the latest release, same pin as the provider job).
       - uses: actions/checkout@v4
         with:
           repository: labelle-toolkit/labelle-cli
-          ref: 56f0d2cf5d0d4282aff6a82c9fbb05e389b9eb0f
+          ref: a981c30e08acc6d73ee39d8832b73d03f410e6e0
           path: .test-cli
           persist-credentials: false
       - run: zig build

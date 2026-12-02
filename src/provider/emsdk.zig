@@ -44,17 +44,23 @@ const stdio = @import("stdio.zig");
 
 pub const is_windows = builtin.target.os.tag == .windows;
 
-/// The emsdk the backends' `emsdk` Zig dependency pins, and the CLI's
-/// pinned default through v2.x.
-pub const default_version = "4.0.9";
-/// The `4.0.9` tag's commit, verified after the shallow clone.
-pub const default_commit = "3bcf1dcd01f040f370e10fe673a092d9ed79ebb5";
+/// The default emsdk. 4.0.23 is the first that every web backend builds
+/// with: labelle-wgpu's browser build uses Emscripten's `emdawnwebgpu`
+/// port (emcc >= 4.0.10, laid out against 4.0.23), and labelle-assembler
+/// 0.130.0 pins the same version as its fallback `emsdk` dependency.
+pub const default_version = "4.0.23";
+/// The `4.0.23` tag's commit, verified after the shallow clone.
+pub const default_commit = "c0bb220cb6e6f4e0fabb6f6db9efd53390ef5e56";
+/// The previous default (labelle-web <= 0.6.0), still pinned for projects
+/// that set `emsdk.version = "4.0.9"`.
+const v4_0_9_commit = "3bcf1dcd01f040f370e10fe673a092d9ed79ebb5";
 pub const git_url = "https://github.com/emscripten-core/emsdk.git";
 
 /// Versions whose tag commit is pinned. Another version is fetched by tag
 /// over HTTPS and keyed `<version>-tag`.
 const pinned = [_]struct { version: []const u8, commit: []const u8 }{
     .{ .version = default_version, .commit = default_commit },
+    .{ .version = "4.0.9", .commit = v4_0_9_commit },
 };
 
 pub fn pinnedCommit(version: []const u8) ?[]const u8 {
@@ -189,6 +195,47 @@ pub fn activated(a: std.mem.Allocator, io: std.Io, root: []const u8) bool {
     return hasEmcc(a, io, root) and exists(io, config);
 }
 
+/// The extensionless POSIX `emcc` launcher, relative to an emsdk root.
+pub const posix_emcc_rel = emscripten_rel ++ sep ++ "emcc";
+
+/// Emscripten's POSIX entry point (`tools/maint/run_python_compiler.sh`,
+/// without its ccache branch): runs `emcc.py` beside it with
+/// `$EMSDK_PYTHON`, else `python3`, else `python`.
+const posix_emcc_launcher =
+    \\#!/bin/sh
+    \\# The POSIX `emcc` launcher Emscripten itself writes under MSYS2
+    \\# (tools/maint/run_python_compiler.sh). Added by labelle-web: Windows
+    \\# Emscripten releases since 4.0.23 ship only emcc.bat/emcc.ps1, but the
+    \\# labelle-assembler preflight (`ensureEmsdkActivated`) probes for
+    \\# `$EMSDK/upstream/emscripten/emcc` on every host.
+    \\unset _PYTHON_SYSCONFIGDATA_NAME
+    \\_EM_PY=$EMSDK_PYTHON
+    \\if [ -z "$_EM_PY" ]; then _EM_PY=$(command -v python3 2> /dev/null); fi
+    \\if [ -z "$_EM_PY" ]; then _EM_PY=$(command -v python 2> /dev/null); fi
+    \\if [ -z "$_EM_PY" ]; then echo 'unable to find python in $PATH'; exit 1; fi
+    \\exec "$_EM_PY" -E "$0.py" "$@"
+    \\
+;
+
+/// Give an activated Windows tree the extensionless `upstream/emscripten/emcc`
+/// older Emscripten releases shipped there (emscripten-core/emscripten#25992,
+/// first in 4.0.23, writes it only on non-Windows or MSYS2 hosts, and the
+/// Windows release archives are built on neither). labelle-assembler's
+/// generated wasm `build.zig` (`ensureEmsdkActivated`, through 0.130.0)
+/// probes that exact path, under `EMSDK` and then in the zig-pkg emsdk, and
+/// missing both it fails the build before any backend runs emcc. The backends
+/// themselves run `emcc.bat`. No-op when the launcher exists, or when the
+/// tree has no `emcc.py` (not an Emscripten install).
+pub fn ensurePosixEmcc(a: std.mem.Allocator, io: std.Io, root: []const u8) !void {
+    const launcher = try std.fs.path.join(a, &.{ root, posix_emcc_rel });
+    defer a.free(launcher);
+    if (exists(io, launcher)) return;
+    const script = try std.fs.path.join(a, &.{ root, emscripten_rel, "emcc.py" });
+    defer a.free(script);
+    if (!exists(io, script)) return;
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = launcher, .data = posix_emcc_launcher });
+}
+
 /// `<version>-<first 12 hex of the pinned commit>`, or `<version>-tag`.
 pub fn sdkKey(a: std.mem.Allocator, version: []const u8) ![]u8 {
     if (pinnedCommit(version)) |commit| return a.print("{s}-{s}", .{ version, commit[0..12] });
@@ -271,6 +318,33 @@ test "managed layout is keyed by layout, host and SDK identity" {
     const other = try managedDir(a, "/c", "3.1.50");
     defer a.free(other);
     try testing.expect(std.mem.endsWith(u8, other, "3.1.50-tag"));
+}
+
+test "ensurePosixEmcc adds the extensionless launcher beside emcc.py, once" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const a = testing.allocator;
+    const root = try tmp.dir.realPathFileAlloc(testing.io, ".", a);
+    defer a.free(root);
+    const launcher = try std.fs.path.join(a, &.{ root, posix_emcc_rel });
+    defer a.free(launcher);
+    // Not an Emscripten tree: nothing written.
+    try ensurePosixEmcc(a, testing.io, root);
+    try testing.expect(!exists(testing.io, launcher));
+    // A Windows 4.0.23 layout: emcc.py and emcc.bat, no `emcc`.
+    try tmp.dir.createDirPath(testing.io, emscripten_rel);
+    inline for (.{ "emcc.py", "emcc.bat" }) |name|
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = emscripten_rel ++ sep ++ name, .data = "x" });
+    try ensurePosixEmcc(a, testing.io, root);
+    const written = try std.Io.Dir.cwd().readFileAlloc(testing.io, launcher, a, .limited(4096));
+    defer a.free(written);
+    try testing.expectEqualStrings(posix_emcc_launcher, written);
+    // An existing launcher (a POSIX release's own) is left alone.
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = posix_emcc_rel, .data = "upstream" });
+    try ensurePosixEmcc(a, testing.io, root);
+    const kept = try std.Io.Dir.cwd().readFileAlloc(testing.io, launcher, a, .limited(4096));
+    defer a.free(kept);
+    try testing.expectEqualStrings("upstream", kept);
 }
 
 test "offline follows the CLI's LABELLE_OFFLINE reading" {
