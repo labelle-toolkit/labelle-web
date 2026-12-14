@@ -129,6 +129,9 @@ for (const name of (process.env.BROWSERS || 'chromium,firefox,webkit').split(','
           res.setHeader('Content-Type', 'text/javascript');
           if (mode === 'js-syntax') res.end('function (');
           else if (mode === 'js-throw') res.end('throw new Error("startup execution failed");');
+          // What labelle-bgfx's `--pre-js` emits (labelle-bgfx#130): it runs
+          // inside game.js, after the shell installed the loader.
+          else if (mode === 'resizable') res.end("Module['labelleCanvasResizable'] = true;\n" + fixtureJS);
           else res.end(fixtureJS);
         } else if (file === 'game.wasm' || file === 'relocated.wasm') {
           if (mode === 'http-failure') { res.writeHead(503); res.end('unavailable'); return; }
@@ -211,6 +214,28 @@ for (const name of (process.env.BROWSERS || 'chromium,firefox,webkit').split(','
           assert.deepEqual(errors, []);
         } finally { await page.close(); }
       });
+      // labelle-bgfx#130: with the flag set by game.js, the default shell fits
+      // the drawing buffer to CSS size × devicePixelRatio, and keeps it fitted
+      // after the renderer resets it and after the viewport changes. Without
+      // the flag (the 'fixed' test above) the buffer stays the renderer's.
+      for (const [mode, fitted] of [['resizable', true], ['fixed', false]]) {
+        await t.test(`flag ${fitted ? 'set' : 'unset'}: the default shell ${fitted ? 'fits' : 'leaves'} the drawing buffer`, async () => {
+          const { page, errors } = await pageFor(mode, undefined, { width: 1024, height: 768 });
+          try {
+            await page.waitForFunction(() => window.gameReady);
+            assert.equal(await page.evaluate(() => window.Module.labelleCanvasResizable === true), fitted);
+            for (const [width, height] of [[1024, 768], [640, 480]]) {
+              await page.setViewportSize({ width, height });
+              const sizes = await page.locator('#canvas').evaluate(async el => {
+                for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+                return [el.clientWidth, el.clientHeight, el.width, el.height];
+              });
+              assert.deepEqual(sizes, [width, height, ...(fitted ? [width * 2, height * 2] : [800, 600])]);
+            }
+            assert.deepEqual(errors, []);
+          } finally { await page.close(); }
+        });
+      }
       for (const mode of ['http-failure', 'compile-failure', 'js-failure', 'stream-failure', 'loader-failure']) {
         await t.test(mode + ': readable error and no hidden loader', async () => {
           const { page, errors } = await pageFor(mode);

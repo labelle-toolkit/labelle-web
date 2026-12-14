@@ -36,10 +36,15 @@ use a buffered fallback. Without a known size the bar is indeterminate. The
 loader hides on `Module.onRuntimeInitialized` and reports JS/download/compile/
 abort failures visibly. Temporary window error handling also catches game-script
 syntax errors and synchronous startup exceptions, and is removed once the runtime
-initializes (later game errors do not reopen the loading screen). The renderer
-owns the backing buffer. The bundled shell scales the canvas to the browser
-viewport using CSS, including on HiDPI displays. Custom shells may opt in to
-`fitCanvas: true` for device-pixel sizing when their renderer tracks resizes. Reduced-motion
+initializes (later game errors do not reopen the loading screen). The bundled
+shell scales the canvas to the browser viewport using CSS, including on HiDPI
+displays. By default the renderer owns the backing buffer. When the game marks
+its renderer as resize-aware (`Module.labelleCanvasResizable = true`, which
+labelle-bgfx sets from a `--pre-js`), the bundled shell also sizes the buffer to
+the viewport × `devicePixelRatio`, so the game renders at native resolution and
+fills the screen in fullscreen. Fixed-viewport renderers such as raylib don't set
+the flag and keep CSS-only scaling. Custom shells may opt in to `fitCanvas: true`
+for device-pixel sizing when their renderer tracks resizes. Reduced-motion
 preferences stop the logo pulse.
 
 Stage an existing web build (Zig 0.17.1):
@@ -97,10 +102,15 @@ Existing `onRuntimeInitialized`, `onAbort` and `locateFile` callbacks are retain
 The loader owns `instantiateWasm`; installation rejects an existing override.
 Options include `wasmURL` (otherwise `locateFile('game.wasm', scriptDirectory)` or
 `game.wasm`), `scriptDirectory`, `wasmBytes` (overrides the data attribute),
-`fitCanvas: true` and `onError`. Canvas fitting is **off by default** for custom
+`fitCanvas` and `onError`. Canvas fitting is **off by default** for custom
 pages: enable it only when CSS supplies width and height independently of the
-canvas backing attributes (for example, `width: 100vw; height: 100dvh`). The
-default shell supplies that CSS and explicitly enables fitting. URLs resolve relative to the document; pass an
+canvas backing attributes (for example, `width: 100vw; height: 100dvh`).
+`fitCanvas: true` always fits. `fitCanvas: 'auto'` fits only when the game sets
+`Module.labelleCanvasResizable = true`; the loader checks this at install and
+again when Emscripten calls `instantiateWasm`, after game.js's `--pre-js` has
+run. The default shell supplies that CSS and uses `'auto'`, so it fits for
+resize-aware renderers (labelle-bgfx) and leaves the buffer to fixed-viewport
+ones (raylib, labelle-web#32). URLs resolve relative to the document; pass an
 explicit URL/prefix for CDN/subdirectory glue. `Module.labelleLoader.dispose()`
 stops canvas fitting when a custom page removes the game. This hook supports
 classic Emscripten `Module` builds, not modularized factories/ES modules.
