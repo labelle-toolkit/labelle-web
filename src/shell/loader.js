@@ -16,6 +16,7 @@
     let seen = 0;
     let frame;
     let fitting = false;
+    let disposed = false;
     const previousReady = module.onRuntimeInitialized;
     const previousAbort = module.onAbort;
 
@@ -71,7 +72,8 @@
     }
     /** Start the per-frame fit once, however many times fitting is requested. */
     function startFit() {
-      if (fitting) return;
+      // 'auto' may first ask from instantiateWasm, after the page disposed us.
+      if (fitting || disposed) return;
       fitting = true;
       fit();
     }
@@ -145,6 +147,7 @@
       previousAbort?.apply(this, arguments);
     };
     module.labelleLoader = { fail, dispose() {
+      disposed = true;
       cancelAnimationFrame(frame);
       global.removeEventListener('error', startupError);
     } };

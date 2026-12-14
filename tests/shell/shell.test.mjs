@@ -328,6 +328,26 @@ for (const name of (process.env.BROWSERS || 'chromium,firefox,webkit').split(','
           });
         } finally { await page.close(); }
       });
+      // fitCanvas 'auto' first fits from instantiateWasm; a page that disposed
+      // the loader while game.js was still loading must not start the loop.
+      await t.test("fitCanvas 'auto' does not start fitting after dispose()", async () => {
+        const page = await browser.newPage({ deviceScaleFactor: 2 });
+        try {
+          await page.setContent('<canvas id="custom" style="width:320px;height:200px" width="10" height="10"></canvas>');
+          await page.addScriptTag({ content: js.toString() });
+          const sizes = await page.evaluate(async () => {
+            const canvas = document.querySelector('#custom');
+            const module = {};
+            LabelleLoader.install(module, { canvas, fitCanvas: 'auto', wasmURL: 'data:,' });
+            module.labelleLoader.dispose();
+            module.labelleCanvasResizable = true; // game.js's --pre-js
+            module.instantiateWasm({}, () => {});
+            for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+            return [canvas.width, canvas.height];
+          });
+          assert.deepEqual(sizes, [10, 10]);
+        } finally { await page.close(); }
+      });
       await t.test('serve: run.env runs before every early script', async () => {
         const served = await serveWithRunEnv(join(dir, 'run-env'), runEnvPage);
         const page = await browser.newPage();
