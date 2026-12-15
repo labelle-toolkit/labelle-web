@@ -372,6 +372,9 @@ for (const name of (process.env.BROWSERS || 'chromium,firefox,webkit').split(','
       for (const [label, before, after, mode] of [
         ['BOM, no doctype', '﻿', early, 'BackCompat'],
         ['XML declaration, doctype', '<?xml version="1.0" encoding="UTF-8"?>\n<!doctype html>', early, 'CSS1Compat'],
+        // #18: other `<!...>` forms ahead of the doctype are bogus comments,
+        // skipped the same way.
+        ['bogus comments, doctype', '<!foo>\n<![CDATA[x]]>\n<!doctype html>', early, 'CSS1Compat'],
       ]) await t.test('serve: run.env with ' + label, async () => {
         const served = await serveWithRunEnv(join(dir, 'run-env-' + label.replace(/\W+/g, '-')), before + after);
         const page = await browser.newPage();

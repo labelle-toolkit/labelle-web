@@ -19,8 +19,10 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import time
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--cli", required=True)
@@ -45,6 +47,53 @@ env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), LABELLE_HOME=str(l
 for name in ("EMSDK", "EM_CONFIG", "EMSDK_NODE", "EMSDK_PYTHON", "LABELLE_EMSDK", "LABELLE_ZIG", "LABELLE_ASSEMBLER", "LABELLE_OFFLINE"):
     env.pop(name, None)
 assert shutil.which(emcc, path=env["PATH"]) is None, "an emcc is still on PATH"
+
+
+def make_writable_and_retry(func, path, exc):
+    """rmtree error hook: clear the read-only bit (git pack files on Windows) and retry.
+
+    Anything but a failed unlink/rmdir (a scandir, an open) is re-raised as is.
+    """
+    if func not in (os.unlink, os.remove, os.rmdir):
+        raise exc if isinstance(exc, BaseException) else exc[1]
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
+def remove_tree(path):
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=make_writable_and_retry)
+    else:
+        shutil.rmtree(path, onerror=make_writable_and_retry)
+
+
+def move_tree(src, dst, attempts=10, delay=1.0):
+    """Move a directory tree, robust to Windows' transient locks and read-only files.
+
+    On Windows a directory rename fails with WinError 5 while any file in the
+    tree is open (an antivirus or indexer scanning the fresh emsdk clone), and
+    shutil.move's copy+rmtree fallback then trips on emsdk's read-only
+    `.git/objects/pack` files. So retry the rename for a while (it is atomic
+    and cheap: both paths are under `--work`), and only then copy and remove
+    the source, clearing read-only bits and retrying the removal as well.
+    """
+    for attempt in range(attempts):
+        try:
+            os.rename(src, dst)
+            return
+        except PermissionError:
+            if attempt + 1 == attempts:
+                break
+            time.sleep(delay)
+    shutil.copytree(src, dst, symlinks=True)
+    for attempt in range(attempts):
+        try:
+            remove_tree(src)
+            return
+        except PermissionError:
+            if attempt + 1 == attempts:
+                raise
+            time.sleep(delay)
 
 
 def labelle(*args, cwd, extra=None):
@@ -104,8 +153,9 @@ else:
     installs = managed_installs()
     assert len(installs) == 1, "run --mode managed first"
     external = work / "external-emsdk"
-    shutil.rmtree(external, ignore_errors=True)
-    shutil.move(str(installs[0]), str(external))
+    if external.exists():
+        remove_tree(external)
+    move_tree(installs[0], external)
     assert not managed_installs()
     result = labelle("build", "--platform=wasm", cwd=project, extra={"EMSDK": str(external)})
     assert result.returncode == 0, f"labelle build --platform=wasm failed ({result.returncode})"

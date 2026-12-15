@@ -508,9 +508,7 @@ fn composeThreadedExport(gpa: std.mem.Allocator, a: std.mem.Allocator, io: std.I
         // The precompressed siblings at the root describe the THREADED
         // runtime; a host negotiating them would hand a non-isolated client
         // the module it can't start.
-        for ([_][]const u8{ ".gz", ".br" }) |ext| {
-            cwd.deleteFile(io, try a.print("{s}/{s}{s}", .{ composed, name, ext })) catch {};
-        }
+        try removeCompressedSiblings(a, io, composed, name);
         const root_copy = try std.fs.path.join(a, &.{ composed, name });
         try std.Io.Dir.copyFile(cwd, try std.fs.path.join(a, &.{ fallback, name }), cwd, root_copy, io, .{});
     }
@@ -519,6 +517,20 @@ fn composeThreadedExport(gpa: std.mem.Allocator, a: std.mem.Allocator, io: std.I
     // path with the index page and a 200.
     try cwd.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ threaded, threads_marker }), .data = threads_marker_body });
     return composed;
+}
+
+/// Delete `dir/name.gz` and `dir/name.br`. Only a missing sibling is fine:
+/// any other failure (a locked file on Windows, say) stops the export, since
+/// the stale bytes would otherwise ship next to the replaced runtime.
+fn removeCompressedSiblings(a: std.mem.Allocator, io: std.Io, dir: []const u8, name: []const u8) !void {
+    for ([_][]const u8{ ".gz", ".br" }) |ext| {
+        const path = try a.print("{s}/{s}{s}", .{ dir, name, ext });
+        defer a.free(path);
+        std.Io.Dir.cwd().deleteFile(io, path) catch |err| switch (err) {
+            error.FileNotFound => {},
+            else => return err,
+        };
+    }
 }
 
 /// Find one built target; multi-backend projects must select --input/build_dir.
@@ -602,6 +614,30 @@ test "reportEnding: only a deadline stop with an outcome file writes `timeout`" 
     const written = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(64));
     defer a.free(written);
     try std.testing.expectEqualStrings("timeout\n", written);
+}
+
+test "removeCompressedSiblings: a missing sibling is fine, any other failure propagates" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const a = std.testing.allocator;
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    // Neither sibling exists: nothing to do, no error.
+    try removeCompressedSiblings(a, io, root, "game.js");
+    // Both exist: both go.
+    try tmp.dir.writeFile(io, .{ .sub_path = "game.js.gz", .data = "gz" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "game.js.br", .data = "br" });
+    try removeCompressedSiblings(a, io, root, "game.js");
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "game.js.gz", .{}));
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "game.js.br", .{}));
+    // A sibling that can't be deleted (a directory in its place stands in
+    // for a locked file portably) must fail the call, not be skipped.
+    try tmp.dir.createDirPath(io, "game.wasm.br");
+    if (removeCompressedSiblings(a, io, root, "game.wasm")) |_| {
+        return error.TestExpectedError;
+    } else |_| {}
+    try tmp.dir.access(io, "game.wasm.br", .{});
 }
 
 test "the tool accepts every 1.3.x, 1.4.x and 1.5.x wire and nothing else, and still decodes strictly" {

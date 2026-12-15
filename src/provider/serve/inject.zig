@@ -110,10 +110,12 @@ const InjectPoint = struct {
 /// strips it only at byte 0, so nothing may go ahead of it; #7) and one
 /// `<?...>`, such as an XML declaration (a bogus comment to HTML, which its
 /// first `>` ends; #7). Then the index just past the `<!doctype ...>`
-/// (case-insensitive), skipping only byte-order marks, whitespace and
-/// `<!-- ... -->` comments ahead of it; the doctype ends at its first `>`,
-/// as the HTML tokenizer ends it. With no such doctype, the start: just past
-/// the byte-order mark, else 0.
+/// (case-insensitive), skipping only byte-order marks, whitespace,
+/// `<!-- ... -->` comments and other `<!...>` forms ahead of it (`<!foo>`,
+/// `<![CDATA[...]]>`: bogus comments to HTML, each ended by its first `>`,
+/// so the page stays out of quirks mode; #18); the doctype ends at its
+/// first `>`, as the HTML tokenizer ends it. With no such doctype, the
+/// start: just past the byte-order mark, else 0.
 fn injectPoint(html: []const u8) InjectPoint {
     const bom = "\xEF\xBB\xBF";
     const start: InjectPoint = .{ .at = if (std.mem.startsWith(u8, html, bom)) bom.len else 0, .after = .start };
@@ -129,12 +131,17 @@ fn injectPoint(html: []const u8) InjectPoint {
         } else if (std.mem.startsWith(u8, html[i..], "<!--")) {
             const close = std.mem.findPos(u8, html, i + 4, "-->") orelse return start;
             i = close + 3;
+        } else if (std.mem.startsWith(u8, html[i..], "<!") and !startsWithDoctype(html[i..])) {
+            i = (std.mem.findScalarPos(u8, html, i + 2, '>') orelse return start) + 1;
         } else break;
     }
-    const rest = html[i..];
-    if (rest.len < "<!doctype".len or !std.ascii.eqlIgnoreCase(rest[0.."<!doctype".len], "<!doctype")) return start;
+    if (!startsWithDoctype(html[i..])) return start;
     const gt = std.mem.findScalarPos(u8, html, i, '>') orelse return start;
     return .{ .at = gt + 1, .after = .doctype };
+}
+
+fn startsWithDoctype(s: []const u8) bool {
+    return s.len >= "<!doctype".len and std.ascii.eqlIgnoreCase(s[0.."<!doctype".len], "<!doctype");
 }
 
 /// The reload client for `generation`, before `</body>`.
@@ -216,6 +223,20 @@ test "injectFirst: right after the leading doctype, else at the start" {
         // Only one `<?...>`, and only as the very first thing (after a BOM).
         .{ "<?a?><?b?><!doctype html>", "S<?a?><?b?><!doctype html>" },
         .{ " <?xml version=\"1.0\"?><!doctype html>", "S <?xml version=\"1.0\"?><!doctype html>" },
+        // Other `<!...>` forms ahead of the doctype are bogus comments, each
+        // ended by its first `>`: skipped like comments (#18)...
+        .{ "<!foo><!doctype html><html>", "<!foo><!doctype html>S<html>" },
+        .{ "<![CDATA[x]]>\n<!DOCTYPE html><p>x</p>", "<![CDATA[x]]>\n<!DOCTYPE html>S<p>x</p>" },
+        .{ "<!><!-x><!doctyp><!-- c --> <!foo bar><!doctype html>", "<!><!-x><!doctyp><!-- c --> <!foo bar><!doctype html>S" },
+        .{ "\xEF\xBB\xBF<?xml version=\"1.0\"?>\n<!foo>\n<!doctype html><p>x</p>", "\xEF\xBB\xBF<?xml version=\"1.0\"?>\n<!foo>\n<!doctype html>S<p>x</p>" },
+        // ...but with no doctype after them, or unterminated, at the start.
+        .{ "<!foo><html>", "S<!foo><html>" },
+        .{ "\xEF\xBB\xBF<!foo><p>x</p>", "\xEF\xBB\xBFS<!foo><p>x</p>" },
+        .{ "<!foo <!doctype html", "S<!foo <!doctype html" },
+        // The first `>` ends one, as in HTML: here `b]]>` is text, so the
+        // doctype isn't leading.
+        .{ "<![CDATA[a>b]]><!doctype html>", "S<![CDATA[a>b]]><!doctype html>" },
+        .{ "<!", "S<!" },
     }) |case| {
         const got = try injectFirst(alloc, case[0], "S");
         defer alloc.free(got);
@@ -234,6 +255,9 @@ test "injectPoint: which rule placed the block" {
         .{ .html = "\xEF\xBB\xBF<?xml?><p>x</p>", .want = .{ .at = 3, .after = .start } },
         .{ .html = "<?xml?><p>x</p>", .want = .{ .at = 0, .after = .start } },
         .{ .html = "<p>x</p>", .want = .{ .at = 0, .after = .start } },
+        .{ .html = "<!foo><!doctype html>", .want = .{ .at = 21, .after = .doctype } },
+        .{ .html = "\xEF\xBB\xBF<![CDATA[x]]><!doctype html>", .want = .{ .at = 31, .after = .doctype } },
+        .{ .html = "\xEF\xBB\xBF<!foo><p>x</p>", .want = .{ .at = 3, .after = .start } },
     };
     for (cases) |case| try std.testing.expectEqual(case.want, injectPoint(case.html));
 }
