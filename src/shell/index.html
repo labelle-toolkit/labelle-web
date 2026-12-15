@@ -55,7 +55,11 @@
           wasmURL: base ? base + 'game.wasm' : undefined,
           // data-wasm-bytes is the root (fallback) module's size; the
           // threaded one differs, so show indeterminate progress for it.
-          wasmBytes: base ? 0 : undefined
+          wasmBytes: base ? 0 : undefined,
+          // Fit the drawing buffer to the screen only for renderers that
+          // follow resizes (game.js sets Module.labelleCanvasResizable,
+          // as labelle-bgfx does). Others keep the CSS-only scaling.
+          fitCanvas: 'auto'
         });
         var gameScript = document.createElement('script');
         gameScript.src = base + 'game.js';
