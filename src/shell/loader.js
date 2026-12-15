@@ -15,6 +15,8 @@
     let failed = false;
     let seen = 0;
     let frame;
+    let fitting = false;
+    let disposed = false;
     const previousReady = module.onRuntimeInitialized;
     const previousAbort = module.onAbort;
 
@@ -60,7 +62,6 @@
     function fit() {
       if (!canvas || failed) return;
       // Only opt in when the renderer tracks drawing-buffer resizes.
-      // The bundled shell lets the renderer own these attributes.
       const dpr = global.devicePixelRatio || 1;
       const width = Math.max(1, Math.round(canvas.clientWidth * dpr));
       const height = Math.max(1, Math.round(canvas.clientHeight * dpr));
@@ -68,6 +69,24 @@
       if (canvas.height !== height) canvas.height = height;
       // A backend may reset the buffer during init without changing its CSS box.
       frame = requestAnimationFrame(fit);
+    }
+    /** Start the per-frame fit once, however many times fitting is requested. */
+    function startFit() {
+      // 'auto' may first ask from instantiateWasm, after the page disposed us.
+      if (fitting || disposed) return;
+      fitting = true;
+      fit();
+    }
+    /**
+     * `fitCanvas: 'auto'` (the bundled shell): fit only when the game says its
+     * renderer follows resizes. labelle-bgfx's link adds a `--pre-js` that sets
+     * `Module.labelleCanvasResizable = true` (labelle-bgfx#130). A pre-js runs
+     * inside game.js, after `install`, so this is checked again when Emscripten
+     * calls `instantiateWasm`; by then the pre-js has run. Fixed-viewport
+     * renderers (raylib) never set it and keep CSS-only scaling.
+     */
+    function fitIfResizable() {
+      if (options.fitCanvas === 'auto' && module.labelleCanvasResizable === true) startFit();
     }
     /** Forward one download stream while counting its decompressed bytes. */
     function count(body) {
@@ -88,6 +107,7 @@
     global.addEventListener('error', startupError);
     module.canvas = canvas;
     module.instantiateWasm = function (imports, receiveInstance) {
+      fitIfResizable();
       // locateFile retains project CDN/cache-busting choices. Override wasmURL
       // explicitly when the emitted filename is not game.wasm.
       Promise.resolve().then(() => {
@@ -127,6 +147,7 @@
       previousAbort?.apply(this, arguments);
     };
     module.labelleLoader = { fail, dispose() {
+      disposed = true;
       cancelAnimationFrame(frame);
       global.removeEventListener('error', startupError);
     } };
@@ -134,7 +155,8 @@
     progress();
     // Custom canvases may size themselves from their backing attributes.
     // Fitting is opt-in and requires an independent CSS box (as in index.html).
-    if (options.fitCanvas === true) fit();
+    if (options.fitCanvas === true) startFit();
+    else fitIfResizable();
     return module;
   }
   /**
