@@ -185,7 +185,7 @@ emsdk has one), and `upstream/emscripten` then `upstream/bin` in front of
 binaryen's `wasm-opt`, which the bundle export runs; a `labelle web export`
 command, which gets no contribution, falls back to the `wasm-opt` in
 `$EMSDK`, `emsdk.root` or the managed install when `PATH` has none. The
-backends (bgfx, sokol, raylib) link with `$EMSDK/upstream/emscripten/emcc`
+backends (bgfx, raylib) link with `$EMSDK/upstream/emscripten/emcc`
 whenever it exists, so every backend shares one emsdk.
 
 Which emsdk, by settings `emsdk.source`:
@@ -239,7 +239,7 @@ build, so `emcc.bat` runs the same interpreter.
 exits non-zero only when one is missing; `labelle doctor` runs it after the core
 checks. `--json` prints one line, the `wasm` capability object
 `{"id":"wasm","required":true,"ok":…,"items":[python, emsdk, git]}` whose items keep
-labelle-studio's shape (`id`, `name`, `ok`, `fixable`, `size_mb`, `action`,
+the core `labelle doctor --json` item shape (`id`, `name`, `ok`, `fixable`, `size_mb`, `action`,
 `detail`, `hint`). `git` is required only while a managed install is
 pending (the install runs `git clone`); with the managed emsdk installed, an
 external `EMSDK`, `emsdk.root` or package mode it reports ok. Package mode
