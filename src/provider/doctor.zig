@@ -5,7 +5,7 @@
 //!
 //! `--json` prints one line on stdout: the capability object
 //! `{ "id": "wasm", "required", "ok", "items": [python, emsdk, git] }`, each item
-//! in the shape labelle-studio's ToolchainGate reads (`id`, `name`, `ok`,
+//! in the core `labelle doctor --json` item shape (`id`, `name`, `ok`,
 //! `fixable`, `size_mb`, `action`, `detail`, `hint`). Per RFC
 //! labelle-cli#466 D7 the core `labelle doctor --json` aggregates these
 //! objects into its one document; the web provider owns the `wasm` id.
@@ -217,7 +217,7 @@ test "git is required only while a managed install is pending" {
     try testing.expectEqual(@as(?[]const u8, null), item.hint);
 }
 
-test "the capability object keeps the studio item shape" {
+test "the capability object keeps the core doctor item shape" {
     const a = std.testing.allocator;
     const items = [_]Item{
         .{ .id = "python", .name = "p", .ok = true, .fixable = true, .size_mb = 25, .action = "labelle install python", .detail = null, .hint = null },

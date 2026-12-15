@@ -155,10 +155,10 @@ test "projectBackend reads .backend, ignoring comments, else the default" {
     try std.Io.Dir.cwd().createDirPath(testing.io, project);
     try testing.expectEqualStrings(default_backend, try projectBackend(a, testing.io, project));
     const file = try t.path(&.{ "p", "project.labelle" });
-    try std.Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = file, .data = ".{\n    // .backend = .raylib,\n    .backend = .sokol,\n}\n" });
-    try testing.expectEqualStrings("sokol", try projectBackend(a, testing.io, project));
+    try std.Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = file, .data = ".{\n    // .backend = .raylib,\n    .backend = .wgpu,\n}\n" });
+    try testing.expectEqualStrings("wgpu", try projectBackend(a, testing.io, project));
     const dir = try selectedTargetDir(a, testing.io, project, "wasm");
-    try testing.expectEqualStrings(try t.path(&.{ "p", ".labelle", "sokol_wasm" }), dir);
+    try testing.expectEqualStrings(try t.path(&.{ "p", ".labelle", "wgpu_wasm" }), dir);
 }
 
 test "projectBackend tolerates tabs, line breaks and comments around the field" {
@@ -170,13 +170,13 @@ test "projectBackend tolerates tabs, line breaks and comments around the field" 
     const file = try t.path(&.{ "p", "project.labelle" });
     for ([_][2][]const u8{
         .{ ".{\n\t.name\t=\t\"demo\",\n\t.backend\t=\t.raylib,\n}\n", "raylib" },
-        .{ ".{ .name = \"demo\", .backend\n    =\n    .sokol }", "sokol" },
+        .{ ".{ .name = \"demo\", .backend\n    =\n    .wgpu }", "wgpu" },
         .{ ".{\n    .backend = // the web backend\n        .raylib, // trailing\n}", "raylib" },
         .{ ".{ .backend /* no block comments in ZON */ = .raylib }", default_backend },
         .{ ".{ .plugins = .{ .{ .name = \"x\", .backend = .raylib } }, .name = \"demo\" }", default_backend },
-        .{ ".{ .plugins = .{ .{ .backend = .raylib } }, .backend = .sokol }", "sokol" },
+        .{ ".{ .plugins = .{ .{ .backend = .raylib } }, .backend = .wgpu }", "wgpu" },
         .{ ".{ .backend = \"raylib\" }", default_backend },
-        .{ ".{ .name = \"bad\\q\", .backend = .sokol }", default_backend },
+        .{ ".{ .name = \"bad\\q\", .backend = .raylib }", default_backend },
     }) |case| {
         try std.Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = file, .data = case[0] });
         try testing.expectEqualStrings(case[1], try projectBackend(a, testing.io, project));
