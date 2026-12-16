@@ -4,7 +4,7 @@ Web platform package for the Labelle toolkit.
 
 ## Status
 
-IndexedDB blob storage is implemented in `src/web_storage.c` with Zig bindings in `src/web_storage.zig`. The backend adds the C source with its emscripten sysroot and imports the `storage` module. Runtime service selection remains explicit. The default loading shell and its staging API/tool are implemented. The provider (contract 1.3 to 1.5; CI tests the latest labelle-cli release) provisions the emscripten toolchain, defaults `wasm` builds to ReleaseSafe, stages build output, serves it (with browser live reload under `labelle run --watch`), exports it, and checks its requirements (`labelle web doctor`).
+IndexedDB blob storage is implemented in `src/web_storage.c` with Zig bindings in `src/web_storage.zig`. The backend adds the C source with its emscripten sysroot and imports the `storage` module. Runtime service selection remains explicit. The default loading shell and its staging API/tool are implemented. The provider (contract 1.3 to 1.5) provisions the emscripten toolchain, defaults `wasm` builds to ReleaseSafe, stages build output, serves it (with browser live reload under `labelle run --watch`), exports it, and checks its requirements (`labelle web doctor`).
 
 ## Responsibilities
 
@@ -138,7 +138,7 @@ The server hides this file; exports omit it.
 ## CLI provider
 
 Requires Zig 0.17.1 and a labelle-cli that speaks provider contract 1.3 to
-1.5; CI tests only the latest labelle-cli release (currently v4.1.2).
+1.5. The provider checks below target the latest labelle-cli release.
 The manifest admits provider contract 1.3.x to 1.5.x (`command_contract = ">=1.3.0 <1.6.0"`; a
 patch wire adds no keys, and the decoder still rejects unknown fields). It
 uses 1.3's `cache_dir`, `env_file` and `run.watch`, and, on a CLI that speaks
@@ -411,8 +411,8 @@ Emscripten 4.0.9 and verifies that its actual glue reaches `main` through the sh
 Set `EMCC_FIXTURE` to that output directory to repeat the real-glue test locally.
 The logo is copied from `labelle-assembler/src/assets/default_icon.png`.
 
-Provider integration checks use a CLI built from the latest labelle-cli release
-(currently v4.1.2, as in CI):
+Provider integration checks are not run in CI (too long for its 15-minute job
+limit); run them locally with a CLI built from the latest labelle-cli release:
 
 ```sh
 python3 tests/provider/e2e.py --cli /absolute/path/to/labelle --zig /absolute/path/to/zig
@@ -428,7 +428,8 @@ the compile, external-`EMSDK` passthrough, offline hits and misses, missing
 Python, a concurrent install race, package mode, `doctor --json`, `--progress=json`
 stdout purity, and live reload with failed-build preservation.
 
-CI's `wasm-from-zero` job builds a fresh `labelle init` project for `wasm` on
-Linux, macOS and Windows with a clean `LABELLE_HOME`, `EMSDK` unset and no emcc
-on `PATH`, so the provider really provisions emsdk; a second step sets an
-external `EMSDK` and asserts it is passed through without a download.
+`tests/provider/wasm_from_zero.py` (also local only, not in CI) builds a fresh
+`labelle init` project for `wasm` with a clean `LABELLE_HOME`, `EMSDK` unset and
+no emcc on `PATH`, so the provider really provisions emsdk (`--mode managed`); then
+`--mode passthrough` sets an external `EMSDK` and asserts it is passed through
+without a download. Run `managed` first, with the same `--work` for both.
