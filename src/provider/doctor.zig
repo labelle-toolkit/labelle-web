@@ -5,7 +5,7 @@
 //!
 //! `--json` prints one line on stdout: the capability object
 //! `{ "id": "wasm", "required", "ok", "items": [python, emsdk, git] }`, each item
-//! in the shape labelle-studio's ToolchainGate reads (`id`, `name`, `ok`,
+//! in the core `labelle doctor --json` item shape (`id`, `name`, `ok`,
 //! `fixable`, `size_mb`, `action`, `detail`, `hint`). Per RFC
 //! labelle-cli#466 D7 the core `labelle doctor --json` aggregates these
 //! objects into its one document; the web provider owns the `wasm` id.
@@ -145,14 +145,14 @@ test "package mode offline: unavailable until every fetched emsdk is activated f
     try testing.expect(std.mem.find(u8, item.hint.?, "LABELLE_OFFLINE") != null);
     // A tree activated for this version but under another backend's target
     // (a leftover) says nothing about the selected one: still unavailable.
-    const leftover = ".labelle/raylib_wasm/zig-pkg/h";
+    const leftover = ".labelle/wgpu_wasm/zig-pkg/h";
     try tmp.dir.createDirPath(io, leftover ++ "/upstream/emscripten");
     for ([_][]const u8{ emsdk.launcher_name, "emsdk.py", emsdk.em_config_name, "upstream/emscripten/" ++ emsdk.emcc_name }) |f|
         try tmp.dir.writeFile(io, .{ .sub_path = try a.print("{s}/{s}", .{ leftover, f }), .data = "x" });
     try tmp.dir.writeFile(io, .{ .sub_path = leftover ++ "/" ++ emsdk.package_marker_name, .data = emsdk.default_version });
     try testing.expect(!checkEmsdk(a, io, in).ok);
     // Selecting that backend makes it the target's tree: ready.
-    try tmp.dir.writeFile(io, .{ .sub_path = "project.labelle", .data = ".{ .name = \"g\", .backend = .raylib }" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "project.labelle", .data = ".{ .name = \"g\", .backend = .wgpu }" });
     try testing.expect(checkEmsdk(a, io, in).ok);
     try tmp.dir.deleteFile(io, "project.labelle");
     // Fetched but not activated for the default version: still unavailable.
@@ -217,7 +217,7 @@ test "git is required only while a managed install is pending" {
     try testing.expectEqual(@as(?[]const u8, null), item.hint);
 }
 
-test "the capability object keeps the studio item shape" {
+test "the capability object keeps the core doctor item shape" {
     const a = std.testing.allocator;
     const items = [_]Item{
         .{ .id = "python", .name = "p", .ok = true, .fixable = true, .size_mb = 25, .action = "labelle install python", .detail = null, .hint = null },

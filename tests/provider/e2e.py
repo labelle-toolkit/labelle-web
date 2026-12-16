@@ -37,8 +37,8 @@ with tempfile.TemporaryDirectory(prefix='labelle-web-provider-') as temp:
     (project / 'project.labelle').write_text(f'.{{ .name = "test", .zig_version = "{version}", .plugins = .{{ {dep} }} }}')
     (project / 'labelle.lock').write_text(f'.{{ .plugins = .{{ {dep} }} }}')
     env = dict(os.environ, LABELLE_HOME=str(temp / 'home'), LABELLE_ZIG=zig)
-    def run(*args, fail=None):
-        result = subprocess.run([cli, *args], cwd=project, env=env, text=True, capture_output=True, timeout=180)
+    def run(*args, fail=None, timeout=180):
+        result = subprocess.run([cli, *args], cwd=project, env=env, text=True, capture_output=True, timeout=timeout)
         if fail:
             assert result.returncode and fail in result.stderr, (result.returncode, result.stdout, result.stderr)
         else:
@@ -65,7 +65,12 @@ with tempfile.TemporaryDirectory(prefix='labelle-web-provider-') as temp:
         # run phase, so it must refuse a server replacement.
         for verb in ('serve', 'export'):
             run('wasm', verb, '--no-build', fail='legacy `wasm serve/export`')
-    run('web', 'export', '--output=dist', '--zip', '--platform=github-pages')
+    # The first export is the cold one: the CLI builds this provider into the
+    # fresh LABELLE_HOME (`zig build install-provider`) before exporting, which
+    # already runs close to 180 s on windows-latest (labelle-web#41). Only this
+    # call gets the extra headroom; every later call reuses that build. 7 min
+    # keeps the provider job (setup ~3.5 min on Windows) inside its 15-min cap.
+    run('web', 'export', '--output=dist', '--zip', '--platform=github-pages', timeout=420)
     dist = project / 'dist'
     assert 'data-wasm-bytes="8"' in (dist / 'index.html').read_text()
     assert (dist / '.nojekyll').exists()
