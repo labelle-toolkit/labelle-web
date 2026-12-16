@@ -155,10 +155,10 @@ test "projectBackend reads .backend, ignoring comments, else the default" {
     try std.Io.Dir.cwd().createDirPath(testing.io, project);
     try testing.expectEqualStrings(default_backend, try projectBackend(a, testing.io, project));
     const file = try t.path(&.{ "p", "project.labelle" });
-    try std.Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = file, .data = ".{\n    // .backend = .raylib,\n    .backend = .sokol,\n}\n" });
-    try testing.expectEqualStrings("sokol", try projectBackend(a, testing.io, project));
+    try std.Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = file, .data = ".{\n    // .backend = .bgfx,\n    .backend = .wgpu,\n}\n" });
+    try testing.expectEqualStrings("wgpu", try projectBackend(a, testing.io, project));
     const dir = try selectedTargetDir(a, testing.io, project, "wasm");
-    try testing.expectEqualStrings(try t.path(&.{ "p", ".labelle", "sokol_wasm" }), dir);
+    try testing.expectEqualStrings(try t.path(&.{ "p", ".labelle", "wgpu_wasm" }), dir);
 }
 
 test "projectBackend tolerates tabs, line breaks and comments around the field" {
@@ -169,14 +169,14 @@ test "projectBackend tolerates tabs, line breaks and comments around the field" 
     try std.Io.Dir.cwd().createDirPath(testing.io, project);
     const file = try t.path(&.{ "p", "project.labelle" });
     for ([_][2][]const u8{
-        .{ ".{\n\t.name\t=\t\"demo\",\n\t.backend\t=\t.raylib,\n}\n", "raylib" },
-        .{ ".{ .name = \"demo\", .backend\n    =\n    .sokol }", "sokol" },
-        .{ ".{\n    .backend = // the web backend\n        .raylib, // trailing\n}", "raylib" },
-        .{ ".{ .backend /* no block comments in ZON */ = .raylib }", default_backend },
-        .{ ".{ .plugins = .{ .{ .name = \"x\", .backend = .raylib } }, .name = \"demo\" }", default_backend },
-        .{ ".{ .plugins = .{ .{ .backend = .raylib } }, .backend = .sokol }", "sokol" },
-        .{ ".{ .backend = \"raylib\" }", default_backend },
-        .{ ".{ .name = \"bad\\q\", .backend = .sokol }", default_backend },
+        .{ ".{\n\t.name\t=\t\"demo\",\n\t.backend\t=\t.wgpu,\n}\n", "wgpu" },
+        .{ ".{ .name = \"demo\", .backend\n    =\n    .wgpu }", "wgpu" },
+        .{ ".{\n    .backend = // the web backend\n        .wgpu, // trailing\n}", "wgpu" },
+        .{ ".{ .backend /* no block comments in ZON */ = .wgpu }", default_backend },
+        .{ ".{ .plugins = .{ .{ .name = \"x\", .backend = .wgpu } }, .name = \"demo\" }", default_backend },
+        .{ ".{ .plugins = .{ .{ .backend = .bgfx } }, .backend = .wgpu }", "wgpu" },
+        .{ ".{ .backend = \"wgpu\" }", default_backend },
+        .{ ".{ .name = \"bad\\q\", .backend = .wgpu }", default_backend },
     }) |case| {
         try std.Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = file, .data = case[0] });
         try testing.expectEqualStrings(case[1], try projectBackend(a, testing.io, project));

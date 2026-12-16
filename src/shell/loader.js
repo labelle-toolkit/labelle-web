@@ -83,7 +83,7 @@
      * `Module.labelleCanvasResizable = true` (labelle-bgfx#130). A pre-js runs
      * inside game.js, after `install`, so this is checked again when Emscripten
      * calls `instantiateWasm`; by then the pre-js has run. Fixed-viewport
-     * renderers (raylib) never set it and keep CSS-only scaling.
+     * renderers never set it and keep CSS-only scaling.
      */
     function fitIfResizable() {
       if (options.fitCanvas === 'auto' && module.labelleCanvasResizable === true) startFit();
