@@ -30,12 +30,44 @@ pub fn levelForLinkOpt(value: ?[]const u8) error{InvalidWasmLinkOpt}!?[]const u8
     return error.InvalidWasmLinkOpt;
 }
 
+/// The features to allow beyond binaryen's defaults. emcc strips the
+/// target-features section, so `--detect-features` can't infer them, and
+/// without these `wasm-opt` rejects the module (labelle-web#22): LLVM emits
+/// `memory.copy`/`memory.fill` (bulk memory) and `trunc_sat` (non-trapping
+/// float-to-int) for Emscripten's default targets, and a threaded build's
+/// wasm (`threaded/`) uses shared memory and atomics.
+/// `--enable-bulk-memory` already implies bulk-memory-opt in binaryen
+/// (`src/tools/tool-options.h`). Spelling that one out would make a binaryen
+/// older than 121, which has no such flag, reject every run.
+pub const feature_flags = [_][]const u8{
+    "--enable-bulk-memory",
+    "--enable-nontrapping-float-to-int",
+    "--enable-threads",
+};
+
+/// What the `wasm-opt` pass did, for the export report.
+pub const Outcome = struct {
+    /// At least one file was optimized.
+    optimized: bool = false,
+    /// The first failed run, as `<file>: <first stderr line>` (owned).
+    /// Null when every run succeeded or none started. A run that succeeded
+    /// but whose output could not be swapped in counts as failed.
+    failure: ?[]const u8 = null,
+    /// No `wasm-opt` could be started (not on PATH, no usable fallback).
+    /// Stays false when the export has no `.wasm` at all.
+    missing: bool = false,
+
+    pub fn deinit(self: Outcome, allocator: std.mem.Allocator) void {
+        if (self.failure) |f| allocator.free(f);
+    }
+};
+
 /// Best-effort `wasm-opt <level>` (`-O3` for a production export, see
-/// `levelForLinkOpt`) over every top-level `.wasm` in `output_dir`.
-/// Returns true if at least one file was optimized.
+/// `levelForLinkOpt`) over every `.wasm` in `output_dir`.
 /// `wasm-opt` is looked up on PATH (where the toolchain hooks put the
 /// emsdk's `upstream/bin`), then at `fallback`. Missing everywhere is not
-/// an error — the export just ships the un-optimized wasm.
+/// an error, and neither is a failed run: the export just ships that wasm
+/// un-optimized, and the outcome says which happened.
 pub fn optimizeWasm(
     allocator: std.mem.Allocator,
     io: std.Io,
@@ -43,14 +75,25 @@ pub fn optimizeWasm(
     files: *std.ArrayList(FileReport),
     fallback: ?[]const u8,
     level: []const u8,
-) !bool {
-    const tools = [_]?[]const u8{ "wasm-opt", fallback };
+) !Outcome {
+    return optimizeWith(allocator, io, output_dir, files, &.{ "wasm-opt", fallback }, level);
+}
+
+fn optimizeWith(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    output_dir: []const u8,
+    files: *std.ArrayList(FileReport),
+    tools: []const ?[]const u8,
+    level: []const u8,
+) !Outcome {
     var tool: usize = 0;
     const cwd = std.Io.Dir.cwd();
     const scratch = try optimizerScratch(allocator, io, output_dir);
     defer allocator.free(scratch);
     defer cwd.deleteTree(io, scratch) catch {};
-    var any = false;
+    var outcome: Outcome = .{};
+    errdefer outcome.deinit(allocator);
     for (files.items) |*f| {
         if (!std.mem.endsWith(u8, f.rel, ".wasm")) continue;
 
@@ -64,9 +107,12 @@ pub fn optimizeWasm(
         const result = while (tool < tools.len) : (tool += 1) {
             const exe = tools[tool] orelse continue;
             break std.process.run(allocator, io, .{
-                .argv = &.{ exe, level, "--strip-debug", in_path, "-o", out_path },
+                .argv = &(.{ exe, level, "--strip-debug" } ++ feature_flags ++ .{ in_path, "-o", out_path }),
             }) catch continue;
-        } else return any;
+        } else {
+            outcome.missing = true;
+            return outcome;
+        };
         defer allocator.free(result.stdout);
         defer allocator.free(result.stderr);
 
@@ -76,12 +122,14 @@ pub fn optimizeWasm(
         };
         if (!ok) {
             cwd.deleteFile(io, out_path) catch {};
+            if (outcome.failure == null) outcome.failure = try describeFailure(allocator, f.rel, result.term, result.stderr);
             continue;
         }
 
         // Swap the optimized file in.
-        cwd.rename(out_path, cwd, in_path, io) catch {
+        cwd.rename(out_path, cwd, in_path, io) catch |err| {
             cwd.deleteFile(io, out_path) catch {};
+            if (outcome.failure == null) outcome.failure = try allocator.print("{s}: could not replace the file ({s})", .{ f.rel, @errorName(err) });
             continue;
         };
         for ([_][]const u8{ ".gz", ".br" }) |ext| {
@@ -93,9 +141,53 @@ pub fn optimizeWasm(
             };
         }
         f.after = fileSize(io, in_path);
-        any = true;
+        outcome.optimized = true;
     }
-    return any;
+    return outcome;
+}
+
+/// `<file>: <first non-empty stderr line>`, or the exit status when
+/// `wasm-opt` printed nothing.
+fn describeFailure(a: std.mem.Allocator, rel: []const u8, term: std.process.Child.Term, stderr: []const u8) ![]const u8 {
+    var lines = std.mem.tokenizeAny(u8, stderr, "\r\n");
+    while (lines.next()) |line| {
+        const trimmed = std.mem.trim(u8, line, " \t");
+        if (trimmed.len != 0) return a.print("{s}: {s}", .{ rel, trimmed });
+    }
+    return switch (term) {
+        .exited => |c| a.print("{s}: exit code {d}", .{ rel, c }),
+        else => a.print("{s}: terminated abnormally", .{rel}),
+    };
+}
+
+/// The report's note about the `wasm-opt` pass, or null when it optimized
+/// everything it ran on. `level` null means `LABELLE_WASM_LINK_OPT=O0`.
+pub fn reportNote(a: std.mem.Allocator, level: ?[]const u8, outcome: Outcome) !?[]const u8 {
+    if (level == null) return try a.dupe(u8, "  note: LABELLE_WASM_LINK_OPT=O0 — wasm-opt skipped\n");
+    if (outcome.failure) |failure| return try a.print(
+        "  note: wasm-opt failed — shipping that .wasm un-optimized\n        {s}\n",
+        .{failure},
+    );
+    // `missing` after an earlier success: wasm-opt vanished mid-export, so
+    // the rest ship un-optimized; say so rather than stay silent.
+    if (outcome.missing) return try a.dupe(u8, if (outcome.optimized)
+        "  note: wasm-opt stopped being found mid-export — some .wasm ship un-optimized\n" ++
+            "        install binaryen (`wasm-opt`) for a smaller build\n"
+    else
+        "  note: wasm-opt not found on PATH — shipping un-optimized .wasm\n" ++
+            "        install binaryen (`wasm-opt`) for a smaller build\n");
+    return null;
+}
+
+test "reportNote: missing after an earlier success still notes partial optimization" {
+    const a = std.testing.allocator;
+    const partial = (try reportNote(a, default_level, .{ .optimized = true, .missing = true })).?;
+    defer a.free(partial);
+    try std.testing.expect(std.mem.indexOf(u8, partial, "some .wasm ship un-optimized") != null);
+    const none = (try reportNote(a, default_level, .{ .missing = true })).?;
+    defer a.free(none);
+    try std.testing.expect(std.mem.indexOf(u8, none, "not found on PATH") != null);
+    try std.testing.expectEqual(@as(?[]const u8, null), try reportNote(a, default_level, .{ .optimized = true }));
 }
 
 /// An exclusively created sibling directory stays outside the shipped tree.
@@ -126,4 +218,126 @@ test "levelForLinkOpt: unset keeps the production -O3; levels follow the link" {
     try t.expectEqual(@as(?[]const u8, null), try levelForLinkOpt("O0"));
     try t.expectError(error.InvalidWasmLinkOpt, levelForLinkOpt("-O1"));
     try t.expectError(error.InvalidWasmLinkOpt, levelForLinkOpt("o1"));
+}
+
+/// A fake `wasm-opt` (POSIX shell script) in `tmp`, and an export dir holding
+/// one `game.wasm`; returns the script path and the export dir.
+fn fakeExport(a: std.mem.Allocator, io: std.Io, tmp: *std.testing.TmpDir, script: []const u8) ![2][]const u8 {
+    try tmp.dir.writeFile(io, .{ .sub_path = "wasm-opt", .data = script, .flags = .{ .permissions = .executable_file } });
+    try tmp.dir.createDirPath(io, "out");
+    try tmp.dir.writeFile(io, .{ .sub_path = "out/game.wasm", .data = "\x00asm-original" });
+    const base = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path });
+    defer a.free(base);
+    return .{ try std.fs.path.join(a, &.{ base, "wasm-opt" }), try std.fs.path.join(a, &.{ base, "out" }) };
+}
+
+fn runFake(a: std.mem.Allocator, io: std.Io, tools: []const ?[]const u8, out: []const u8, report: *FileReport) !Outcome {
+    var files: std.ArrayList(FileReport) = .empty;
+    defer files.deinit(a);
+    try files.append(a, report.*);
+    const outcome = try optimizeWith(a, io, out, &files, tools, default_level);
+    report.* = files.items[0];
+    return outcome;
+}
+
+test "optimizeWasm: a wasm-opt that exits non-zero is reported as failed, not missing" {
+    if (@import("builtin").target.os.tag == .windows) return error.SkipZigTest; // the fake tool is a shell script
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const paths = try fakeExport(a, io, &tmp,
+        \\#!/bin/sh
+        \\echo "[wasm-validator error in function 11] unexpected false: memory.copy operations require bulk memory operations" >&2
+        \\echo "second line" >&2
+        \\exit 1
+        \\
+    );
+    defer for (paths) |p| a.free(p);
+
+    var report: FileReport = .{ .rel = "game.wasm", .before = 14, .after = 14 };
+    const outcome = try runFake(a, io, &.{paths[0]}, paths[1], &report);
+    defer outcome.deinit(a);
+    try std.testing.expect(!outcome.optimized);
+    try std.testing.expectEqualStrings(
+        "game.wasm: [wasm-validator error in function 11] unexpected false: memory.copy operations require bulk memory operations",
+        outcome.failure.?,
+    );
+    try std.testing.expectEqual(@as(u64, 14), report.after);
+    const kept = try tmp.dir.readFileAlloc(io, "out/game.wasm", a, .unlimited);
+    defer a.free(kept);
+    try std.testing.expectEqualStrings("\x00asm-original", kept);
+
+    const note = (try reportNote(a, default_level, outcome)).?;
+    defer a.free(note);
+    try std.testing.expect(std.mem.indexOf(u8, note, "wasm-opt failed") != null);
+    try std.testing.expect(std.mem.indexOf(u8, note, "memory.copy operations require bulk memory") != null);
+    try std.testing.expect(std.mem.indexOf(u8, note, "not found") == null);
+}
+
+test "optimizeWasm: passes the emcc feature flags and swaps the result in" {
+    if (@import("builtin").target.os.tag == .windows) return error.SkipZigTest; // the fake tool is a shell script
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const paths = try fakeExport(a, io, &tmp,
+        \\#!/bin/sh
+        \\for want in -O3 --strip-debug --enable-bulk-memory --enable-nontrapping-float-to-int --enable-threads; do
+        \\  found=
+        \\  for arg in "$@"; do [ "$arg" = "$want" ] && found=1; done
+        \\  [ -n "$found" ] || { echo "missing $want" >&2; exit 1; }
+        \\done
+        \\eval out=\${$#}
+        \\printf small > "$out"
+        \\
+    );
+    defer for (paths) |p| a.free(p);
+
+    var report: FileReport = .{ .rel = "game.wasm", .before = 14, .after = 14 };
+    const outcome = try runFake(a, io, &.{ "labelle-web-test-no-such-wasm-opt", paths[0] }, paths[1], &report);
+    defer outcome.deinit(a);
+    try std.testing.expectEqual(@as(?[]const u8, null), outcome.failure);
+    try std.testing.expect(outcome.optimized);
+    try std.testing.expectEqual(@as(u64, 5), report.after);
+    try std.testing.expectEqual(@as(?[]const u8, null), try reportNote(a, default_level, outcome));
+}
+
+test "optimizeWasm: no wasm-opt anywhere is reported as not found" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const paths = try fakeExport(a, io, &tmp, "");
+    defer for (paths) |p| a.free(p);
+
+    var report: FileReport = .{ .rel = "game.wasm", .before = 14, .after = 14 };
+    const outcome = try runFake(a, io, &.{ "labelle-web-test-no-such-wasm-opt", null }, paths[1], &report);
+    defer outcome.deinit(a);
+    try std.testing.expect(!outcome.optimized);
+    try std.testing.expect(outcome.missing);
+    try std.testing.expectEqual(@as(?[]const u8, null), outcome.failure);
+
+    const note = (try reportNote(a, default_level, outcome)).?;
+    defer a.free(note);
+    try std.testing.expect(std.mem.startsWith(u8, note, "  note: wasm-opt not found on PATH"));
+    const skipped = (try reportNote(a, null, .{})).?;
+    defer a.free(skipped);
+    try std.testing.expect(std.mem.indexOf(u8, skipped, "skipped") != null);
+}
+
+test "optimizeWasm: an export with no .wasm gets no wasm-opt note" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const paths = try fakeExport(a, io, &tmp, "");
+    defer for (paths) |p| a.free(p);
+
+    var report: FileReport = .{ .rel = "index.html", .before = 14, .after = 14 };
+    const outcome = try runFake(a, io, &.{ "labelle-web-test-no-such-wasm-opt", null }, paths[1], &report);
+    defer outcome.deinit(a);
+    try std.testing.expect(!outcome.optimized);
+    try std.testing.expect(!outcome.missing);
+    try std.testing.expectEqual(@as(?[]const u8, null), try reportNote(a, default_level, outcome));
 }

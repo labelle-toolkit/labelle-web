@@ -161,10 +161,11 @@ pub fn packageExport(
 
     // 2. Best-effort wasm-opt on each .wasm (-O3 unless LABELLE_WASM_LINK_OPT
     // picked a CI/preview level; null skips it).
-    const wasm_opt_ran = if (opts.wasm_opt_level) |level|
+    const wasm_opt: wasm_opt_mod.Outcome = if (opts.wasm_opt_level) |level|
         try optimizeWasm(allocator, io, opts.output_dir, &files, opts.wasm_opt_fallback, level)
     else
-        false;
+        .{};
+    defer wasm_opt.deinit(allocator);
     // Stamp AFTER optimization, so the download total describes shipped bytes.
     try ensureIndexHtml(allocator, io, web_dir, project_web_dir, opts.output_dir, &files);
 
@@ -197,7 +198,9 @@ pub fn packageExport(
     // Report the shipped tree, including custom assets and excluding removed
     // compressed/provenance files. Keep original wasm sizes for savings.
     try refreshReport(allocator, io, opts.output_dir, &files);
-    printReport(files.items, opts, wasm_opt_ran, zip_path);
+    const wasm_opt_note = try wasm_opt_mod.reportNote(allocator, opts.wasm_opt_level, wasm_opt);
+    defer if (wasm_opt_note) |n| allocator.free(n);
+    printReport(files.items, opts, wasm_opt_note, zip_path);
 }
 
 /// Refuse unsupported entries before clearing any existing destination.
@@ -385,7 +388,7 @@ fn recordOrUpdate(
 
 // ── Reporting ───────────────────────────────────────────────────────
 
-fn printReport(items: []const FileReport, opts: Options, wasm_opt_ran: bool, zip_path: ?[]const u8) void {
+fn printReport(items: []const FileReport, opts: Options, wasm_opt_note: ?[]const u8, zip_path: ?[]const u8) void {
     var total_before: u64 = 0;
     var total_after: u64 = 0;
     for (items) |f| {
@@ -411,12 +414,7 @@ fn printReport(items: []const FileReport, opts: Options, wasm_opt_ran: bool, zip
     }
     std.debug.print("  Total: {s}\n\n", .{formatSize(&abuf, total_after)});
 
-    if (opts.wasm_opt_level == null) {
-        std.debug.print("  note: LABELLE_WASM_LINK_OPT=O0 — wasm-opt skipped\n", .{});
-    } else if (!wasm_opt_ran) {
-        std.debug.print("  note: wasm-opt not found on PATH — shipping un-optimized .wasm\n", .{});
-        std.debug.print("        install binaryen (`wasm-opt`) for a smaller build\n", .{});
-    }
+    if (wasm_opt_note) |note| std.debug.print("{s}", .{note});
     std.debug.print("  Output: {s}/\n", .{opts.output_dir});
     if (zip_path) |p| std.debug.print("  Archive: {s}\n", .{p});
 
