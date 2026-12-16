@@ -42,8 +42,8 @@ displays. By default the renderer owns the backing buffer. When the game marks
 its renderer as resize-aware (`Module.labelleCanvasResizable = true`, which
 labelle-bgfx sets from a `--pre-js`), the bundled shell also sizes the buffer to
 the viewport × `devicePixelRatio`, so the game renders at native resolution and
-fills the screen in fullscreen. Fixed-viewport renderers such as raylib don't set
-the flag and keep CSS-only scaling. Custom shells may opt in to `fitCanvas: true`
+fills the screen in fullscreen. Fixed-viewport renderers don't set the flag and
+keep CSS-only scaling. Custom shells may opt in to `fitCanvas: true`
 for device-pixel sizing when their renderer tracks resizes. Reduced-motion
 preferences stop the logo pulse.
 
@@ -110,7 +110,7 @@ canvas backing attributes (for example, `width: 100vw; height: 100dvh`).
 again when Emscripten calls `instantiateWasm`, after game.js's `--pre-js` has
 run. The default shell supplies that CSS and uses `'auto'`, so it fits for
 resize-aware renderers (labelle-bgfx) and leaves the buffer to fixed-viewport
-ones (raylib, labelle-web#32). URLs resolve relative to the document; pass an
+ones (labelle-web#32). URLs resolve relative to the document; pass an
 explicit URL/prefix for CDN/subdirectory glue. `Module.labelleLoader.dispose()`
 stops canvas fitting when a custom page removes the game. This hook supports
 classic Emscripten `Module` builds, not modularized factories/ES modules.
@@ -185,7 +185,7 @@ emsdk has one), and `upstream/emscripten` then `upstream/bin` in front of
 binaryen's `wasm-opt`, which the bundle export runs; a `labelle web export`
 command, which gets no contribution, falls back to the `wasm-opt` in
 `$EMSDK`, `emsdk.root` or the managed install when `PATH` has none. The
-backends (bgfx, sokol, raylib) link with `$EMSDK/upstream/emscripten/emcc`
+backends (bgfx, wgpu) link with `$EMSDK/upstream/emscripten/emcc`
 whenever it exists, so every backend shares one emsdk.
 
 Which emsdk, by settings `emsdk.source`:
@@ -239,7 +239,7 @@ build, so `emcc.bat` runs the same interpreter.
 exits non-zero only when one is missing; `labelle doctor` runs it after the core
 checks. `--json` prints one line, the `wasm` capability object
 `{"id":"wasm","required":true,"ok":…,"items":[python, emsdk, git]}` whose items keep
-labelle-studio's shape (`id`, `name`, `ok`, `fixable`, `size_mb`, `action`,
+the core `labelle doctor --json` item shape (`id`, `name`, `ok`, `fixable`, `size_mb`, `action`,
 `detail`, `hint`). `git` is required only while a managed install is
 pending (the install runs `git clone`); with the managed emsdk installed, an
 external `EMSDK`, `emsdk.root` or package mode it reports ok. Package mode
