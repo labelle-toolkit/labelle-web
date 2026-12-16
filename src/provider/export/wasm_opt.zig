@@ -36,9 +36,11 @@ pub fn levelForLinkOpt(value: ?[]const u8) error{InvalidWasmLinkOpt}!?[]const u8
 /// `memory.copy`/`memory.fill` (bulk memory) and `trunc_sat` (non-trapping
 /// float-to-int) for Emscripten's default targets, and a threaded build's
 /// wasm (`threaded/`) uses shared memory and atomics.
+/// `--enable-bulk-memory` already implies bulk-memory-opt in binaryen
+/// (`src/tools/tool-options.h`). Spelling that one out would make a binaryen
+/// older than 121, which has no such flag, reject every run.
 pub const feature_flags = [_][]const u8{
     "--enable-bulk-memory",
-    "--enable-bulk-memory-opt",
     "--enable-nontrapping-float-to-int",
     "--enable-threads",
 };
@@ -48,8 +50,12 @@ pub const Outcome = struct {
     /// At least one file was optimized.
     optimized: bool = false,
     /// The first failed run, as `<file>: <first stderr line>` (owned).
-    /// Null when every run succeeded or none started.
+    /// Null when every run succeeded or none started. A run that succeeded
+    /// but whose output could not be swapped in counts as failed.
     failure: ?[]const u8 = null,
+    /// No `wasm-opt` could be started (not on PATH, no usable fallback).
+    /// Stays false when the export has no `.wasm` at all.
+    missing: bool = false,
 
     pub fn deinit(self: Outcome, allocator: std.mem.Allocator) void {
         if (self.failure) |f| allocator.free(f);
@@ -103,7 +109,10 @@ fn optimizeWith(
             break std.process.run(allocator, io, .{
                 .argv = &(.{ exe, level, "--strip-debug" } ++ feature_flags ++ .{ in_path, "-o", out_path }),
             }) catch continue;
-        } else return outcome;
+        } else {
+            outcome.missing = true;
+            return outcome;
+        };
         defer allocator.free(result.stdout);
         defer allocator.free(result.stderr);
 
@@ -118,8 +127,9 @@ fn optimizeWith(
         }
 
         // Swap the optimized file in.
-        cwd.rename(out_path, cwd, in_path, io) catch {
+        cwd.rename(out_path, cwd, in_path, io) catch |err| {
             cwd.deleteFile(io, out_path) catch {};
+            if (outcome.failure == null) outcome.failure = try allocator.print("{s}: could not replace the file ({s})", .{ f.rel, @errorName(err) });
             continue;
         };
         for ([_][]const u8{ ".gz", ".br" }) |ext| {
@@ -158,7 +168,7 @@ pub fn reportNote(a: std.mem.Allocator, level: ?[]const u8, outcome: Outcome) !?
         "  note: wasm-opt failed — shipping that .wasm un-optimized\n        {s}\n",
         .{failure},
     );
-    if (!outcome.optimized) return try a.dupe(
+    if (outcome.missing and !outcome.optimized) return try a.dupe(
         u8,
         "  note: wasm-opt not found on PATH — shipping un-optimized .wasm\n" ++
             "        install binaryen (`wasm-opt`) for a smaller build\n",
@@ -259,7 +269,7 @@ test "optimizeWasm: passes the emcc feature flags and swaps the result in" {
     defer tmp.cleanup();
     const paths = try fakeExport(a, io, &tmp,
         \\#!/bin/sh
-        \\for want in -O3 --strip-debug --enable-bulk-memory --enable-bulk-memory-opt --enable-nontrapping-float-to-int --enable-threads; do
+        \\for want in -O3 --strip-debug --enable-bulk-memory --enable-nontrapping-float-to-int --enable-threads; do
         \\  found=
         \\  for arg in "$@"; do [ "$arg" = "$want" ] && found=1; done
         \\  [ -n "$found" ] || { echo "missing $want" >&2; exit 1; }
@@ -291,6 +301,7 @@ test "optimizeWasm: no wasm-opt anywhere is reported as not found" {
     const outcome = try runFake(a, io, &.{ "labelle-web-test-no-such-wasm-opt", null }, paths[1], &report);
     defer outcome.deinit(a);
     try std.testing.expect(!outcome.optimized);
+    try std.testing.expect(outcome.missing);
     try std.testing.expectEqual(@as(?[]const u8, null), outcome.failure);
 
     const note = (try reportNote(a, default_level, outcome)).?;
@@ -299,4 +310,20 @@ test "optimizeWasm: no wasm-opt anywhere is reported as not found" {
     const skipped = (try reportNote(a, null, .{})).?;
     defer a.free(skipped);
     try std.testing.expect(std.mem.indexOf(u8, skipped, "skipped") != null);
+}
+
+test "optimizeWasm: an export with no .wasm gets no wasm-opt note" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const paths = try fakeExport(a, io, &tmp, "");
+    defer for (paths) |p| a.free(p);
+
+    var report: FileReport = .{ .rel = "index.html", .before = 14, .after = 14 };
+    const outcome = try runFake(a, io, &.{ "labelle-web-test-no-such-wasm-opt", null }, paths[1], &report);
+    defer outcome.deinit(a);
+    try std.testing.expect(!outcome.optimized);
+    try std.testing.expect(!outcome.missing);
+    try std.testing.expectEqual(@as(?[]const u8, null), try reportNote(a, default_level, outcome));
 }
