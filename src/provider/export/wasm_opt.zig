@@ -168,12 +168,26 @@ pub fn reportNote(a: std.mem.Allocator, level: ?[]const u8, outcome: Outcome) !?
         "  note: wasm-opt failed — shipping that .wasm un-optimized\n        {s}\n",
         .{failure},
     );
-    if (outcome.missing and !outcome.optimized) return try a.dupe(
-        u8,
+    // `missing` after an earlier success: wasm-opt vanished mid-export, so
+    // the rest ship un-optimized; say so rather than stay silent.
+    if (outcome.missing) return try a.dupe(u8, if (outcome.optimized)
+        "  note: wasm-opt stopped being found mid-export — some .wasm ship un-optimized\n" ++
+            "        install binaryen (`wasm-opt`) for a smaller build\n"
+    else
         "  note: wasm-opt not found on PATH — shipping un-optimized .wasm\n" ++
-            "        install binaryen (`wasm-opt`) for a smaller build\n",
-    );
+            "        install binaryen (`wasm-opt`) for a smaller build\n");
     return null;
+}
+
+test "reportNote: missing after an earlier success still notes partial optimization" {
+    const a = std.testing.allocator;
+    const partial = (try reportNote(a, default_level, .{ .optimized = true, .missing = true })).?;
+    defer a.free(partial);
+    try std.testing.expect(std.mem.indexOf(u8, partial, "some .wasm ship un-optimized") != null);
+    const none = (try reportNote(a, default_level, .{ .missing = true })).?;
+    defer a.free(none);
+    try std.testing.expect(std.mem.indexOf(u8, none, "not found on PATH") != null);
+    try std.testing.expectEqual(@as(?[]const u8, null), try reportNote(a, default_level, .{ .optimized = true }));
 }
 
 /// An exclusively created sibling directory stays outside the shipped tree.
