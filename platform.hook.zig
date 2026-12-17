@@ -24,10 +24,11 @@
 //!       } });
 //!
 //!   Both lists keep the order the assembler gives (plugins in project order,
-//!   then each plugin's own order). Every `std.Build.Step.Run` named
-//!   `emcc_step_name` reachable from a top-level step gets them: that name is
-//!   the contract a backend's link step keeps (labelle-bgfx and labelle-wgpu
-//!   do). The files go in as file arguments, so editing one relinks. With
+//!   then each plugin's own order). Every `std.Build.Step.Run` created with
+//!   the name `emcc_step_name` and reachable from a top-level step gets them:
+//!   that name is the contract a backend's link step keeps (labelle-bgfx and
+//!   labelle-wgpu do). Zig renames a Run step when it gains an output file
+//!   argument (`emcc (game.html)`), so that form matches too. The files go in as file arguments, so editing one relinks. With
 //!   both lists empty, or off wasm, `link` does nothing; with JS to add but no
 //!   emcc step, building fails with `missing_emcc_step_message` instead of
 //!   dropping the JS.
@@ -75,8 +76,10 @@ pub fn wire(b: *std.Build, ctx: anytype) void {
     ctx.root_module.addCSourceFile(.{ .file = ctx.provider_dep.path(bridge_source), .flags = &.{} });
 }
 
-/// The step name a backend's Emscripten link step (`std.Build.Step.Run`)
-/// must keep, so `link` can find it (labelle-web#61).
+/// The name a backend creates its Emscripten link step (`std.Build.Step.Run`)
+/// with, so `link` can find it (labelle-web#61). Adding an output file
+/// argument renames a Run step to `<name> (<file>)` (Zig 0.17
+/// `Run.addOutputFileArg`), so `isEmccStepName` accepts both forms.
 pub const emcc_step_name = "emcc";
 
 pub fn link(b: *std.Build, ctx: anytype) void {
@@ -111,7 +114,7 @@ pub fn link(b: *std.Build, ctx: anytype) void {
 
 pub const missing_emcc_step_message =
     "labelle-web: plugins declare JavaScript for this web build (`.web_js`), but no Emscripten link step named \"" ++
-    emcc_step_name ++ "\" was found. The backend's emcc link step must be a std.Build.Step.Run named \"" ++
+    emcc_step_name ++ "\" was found. The backend's emcc link step must be a std.Build.Step.Run created with the name \"" ++
     emcc_step_name ++ "\" (labelle-web#61); upgrade the backend or report it to its maintainers.";
 
 /// Every `Run` step named `emcc_step_name` reachable from `b`'s top-level
@@ -136,8 +139,24 @@ fn collectFrom(
 
 /// `step` as a backend's Emscripten link step, or null.
 pub fn asEmccStep(step: *std.Build.Step) ?*std.Build.Step.Run {
-    if (!std.mem.eql(u8, step.name, emcc_step_name)) return null;
+    if (!isEmccStepName(step.name)) return null;
     return step.cast(std.Build.Step.Run);
+}
+
+/// Pure: `emcc`, or `emcc (<output file>)` once the step has an output
+/// argument. Not `emcc-activate` or another step that only starts with it.
+pub fn isEmccStepName(name: []const u8) bool {
+    if (std.mem.eql(u8, name, emcc_step_name)) return true;
+    return std.mem.startsWith(u8, name, emcc_step_name ++ " (") and std.mem.endsWith(u8, name, ")");
+}
+
+test "isEmccStepName: the bare name and the renamed form, nothing else" {
+    try std.testing.expect(isEmccStepName("emcc"));
+    try std.testing.expect(isEmccStepName("emcc (game.html)"));
+    try std.testing.expect(!isEmccStepName("emcc-activate"));
+    try std.testing.expect(!isEmccStepName("emcc ("));
+    try std.testing.expect(!isEmccStepName("emsdk activate"));
+    try std.testing.expect(!isEmccStepName("run emcc"));
 }
 
 pub const missing_emsdk_message =

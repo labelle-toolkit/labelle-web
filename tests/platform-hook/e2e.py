@@ -70,15 +70,22 @@ pub fn build(b: *std.Build) void {
     _ = b.step("run", "stand-in for a backend's run step");
 
     // labelle-web#61: N emcc steps, built the way a backend's post_wire builds
-    // its link, then the `link` stage with the plugins' JS.
+    // its link (the output file argument renames each to "emcc (gameN.html)"),
+    // plus a step whose name only starts with "emcc", then the `link` stage
+    // with the plugins' JS.
     const emcc_steps = b.option(u32, "emcc_steps", "emcc link steps to create") orelse 0;
     const web_js = b.option(bool, "web_js", "pass plugin JavaScript to link") orelse false;
     var runs: [4]*std.Build.Step.Run = undefined;
     for (runs[0..emcc_steps], 0..) |*r, i| {
         r.* = std.Build.Step.Run.create(b, "emcc");
         r.*.addArg(b.fmt("emcc{d}", .{i}));
+        r.*.addArg("-o");
+        _ = r.*.addOutputFileArg(b.fmt("game{d}.html", .{i}));
         b.getInstallStep().dependOn(&r.*.step);
     }
+    const decoy = std.Build.Step.Run.create(b, "emcc-activate");
+    decoy.addArg("activate");
+    if (emcc_steps > 0) runs[0].step.dependOn(&decoy.step);
     const library = [_]std.Build.LazyPath{ b.path("web/a.lib.js"), b.path("web/b.lib.js") };
     const pre = [_]std.Build.LazyPath{b.path("web/a.pre.js")};
     if (web_js) {
@@ -90,15 +97,20 @@ pub fn build(b: *std.Build) void {
     } else {
         hook.link(b, .{ .platform = .wasm, .web_js = .{ .library = &.{}, .pre = &.{} } });
     }
-    for (runs[0..emcc_steps]) |r| {
-        var line: std.ArrayList(u8) = .empty;
-        for (r.argv.items) |arg| switch (arg) {
-            .bytes => |s| line.print(b.allocator, " {s}", .{s}) catch @panic("OOM"),
-            .lazy_path => |p| line.print(b.allocator, " file:{s}", .{p.lazy_path.src_path.sub_path}) catch @panic("OOM"),
-            else => line.appendSlice(b.allocator, " ?") catch @panic("OOM"),
-        };
-        std.debug.print("hook-event: emcc={s}\n", .{line.items});
-    }
+    for (runs[0..emcc_steps]) |r| printArgv(b, "emcc", r);
+    if (emcc_steps > 0) printArgv(b, "decoy", decoy);
+}
+
+fn printArgv(b: *std.Build, what: []const u8, r: *std.Build.Step.Run) void {
+    var line: std.ArrayList(u8) = .empty;
+    line.print(b.allocator, "[{s}]", .{r.step.name}) catch @panic("OOM");
+    for (r.argv.items) |arg| switch (arg) {
+        .bytes => |s| line.print(b.allocator, " {s}", .{s}) catch @panic("OOM"),
+        .lazy_path => |p| line.print(b.allocator, " file:{s}", .{p.lazy_path.src_path.sub_path}) catch @panic("OOM"),
+        .output_file => |o| line.print(b.allocator, " out:{s}", .{o.basename}) catch @panic("OOM"),
+        else => line.appendSlice(b.allocator, " ?") catch @panic("OOM"),
+    };
+    std.debug.print("hook-event: {s}={s}\n", .{ what, line.items });
 }
 
 fn count(gpa: std.mem.Allocator, m: *std.Build.Module, visited: *std.AutoHashMapUnmanaged(*std.Build.Module, void)) usize {
@@ -216,8 +228,16 @@ def run(zig, work, env, *args):
     return p.returncode, p.stdout + p.stderr
 
 
-def emcc_lines(out):
-    return [l.split("=", 1)[1].strip().replace("\\", "/") for l in out.splitlines() if l.startswith("hook-event: emcc=")]
+def emcc_lines(out, what="emcc"):
+    return [l.split("=", 1)[1].strip().replace("\\", "/") for l in out.splitlines() if l.startswith("hook-event: %s=" % what)]
+
+
+def emcc(i, js=True):
+    line = "[emcc (game%d.html)] emcc%d -o out:game%d.html" % (i, i, i)
+    return line + " " + JS_ARGS if js else line
+
+
+DECOY = "[emcc-activate] activate"
 
 
 JS_ARGS = "--js-library file:web/a.lib.js --js-library file:web/b.lib.js --pre-js file:web/a.pre.js"
@@ -286,13 +306,14 @@ def fake_mode(zig):
 
         # link (labelle-web#61).
         rc, out = run(zig, work, env, "-l", "-Demcc_steps=1", "-Dweb_js=true")
-        expect(rc == 0 and emcc_lines(out) == ["emcc0 " + JS_ARGS], "link: plugin JS goes to the emcc step, in order", out)
+        expect(rc == 0 and emcc_lines(out) == [emcc(0)], "link: plugin JS goes to the (renamed) emcc step, in order", out)
+        expect(emcc_lines(out, "decoy") == [DECOY], "link: a step whose name only starts with emcc gets nothing", out)
         rc, out = run(zig, work, env, "-l", "-Demcc_steps=2", "-Dweb_js=true")
-        expect(rc == 0 and emcc_lines(out) == ["emcc0 " + JS_ARGS, "emcc1 " + JS_ARGS], "link: every emcc step gets the JS", out)
+        expect(rc == 0 and emcc_lines(out) == [emcc(0), emcc(1)], "link: every emcc step gets the JS", out)
         rc, out = run(zig, work, env, "-l", "-Demcc_steps=1")
-        expect(rc == 0 and emcc_lines(out) == ["emcc0"], "link: no plugin JS leaves the emcc step as it was", out)
+        expect(rc == 0 and emcc_lines(out) == [emcc(0, js=False)], "link: no plugin JS leaves the emcc step as it was", out)
         rc, out = run(zig, work, env, "-l", "-Demcc_steps=1", "-Dweb_js=true", "-Dnative=true")
-        expect(rc == 0 and emcc_lines(out) == ["emcc0"], "link: ignored off wasm", out)
+        expect(rc == 0 and emcc_lines(out) == [emcc(0, js=False)], "link: ignored off wasm", out)
         rc, out = run(zig, work, env, "-Dno_lib=true")
         expect(rc == 0, "link: no plugin JS and no emcc step builds", out)
         rc, out = run(zig, work, env, "-l", "-Dweb_js=true")

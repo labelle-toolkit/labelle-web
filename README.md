@@ -174,10 +174,10 @@ Both fields are optional; each takes one path or a list. On a non-web target the
       .pre = &[_]std.Build.LazyPath{},
   } });
   ```
-- `link` adds `--js-library <file>` for each library and then `--pre-js <file>` for each pre file, in that order. They go to **every** `std.Build.Step.Run` named **`emcc`** reachable from a top-level step.
+- `link` adds `--js-library <file>` for each library and then `--pre-js <file>` for each pre file, in that order. They go to **every** `std.Build.Step.Run` created with the name **`emcc`** and reachable from a top-level step. Zig renames a `Run` step once it has an output file argument (`emcc (game.html)`), so that form matches too.
 - The files are file arguments of the step, so editing a `.js` relinks.
 
-**Contract for backends:** a backend's Emscripten link step must be a `Run` step named `emcc` (`emcc_step_name` in `platform.hook.zig`). labelle-bgfx and labelle-wgpu keep it. If a project declares JavaScript and no such step exists, the build fails with a message naming the step, instead of dropping the JavaScript. With no `.web_js` anywhere, `link` does nothing and needs no emcc step.
+**Contract for backends:** a backend's Emscripten link step must be a `Run` step created with the name `emcc` (`Run.create(b, "emcc")`; `emcc_step_name` in `platform.hook.zig`). labelle-bgfx and labelle-wgpu keep it. If a project declares JavaScript and no such step exists, the build fails with a message naming the step, instead of dropping the JavaScript. With no `.web_js` anywhere, `link` does nothing and needs no emcc step.
 
 **Shells:** the JavaScript is part of `game.js`, so the default shell, `LabelleLoader` and a game's own `index.html` need no change.
 
