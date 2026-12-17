@@ -42,4 +42,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&check.step);
     test_step.dependOn(&run_shell_tests.step);
     test_step.dependOn(&provider_tests.step);
+
+    // Platform provider hook (labelle-web#56): its pure helpers, on the host.
+    const hook_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("platform.hook.zig"), .target = b.graph.host, .optimize = optimize }) });
+    test_step.dependOn(&b.addRunArtifact(hook_tests).step);
 }

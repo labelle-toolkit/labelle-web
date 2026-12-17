@@ -4,7 +4,7 @@ Web platform package for the Labelle toolkit.
 
 ## Status
 
-IndexedDB blob storage is implemented in `src/web_storage.c` with Zig bindings in `src/web_storage.zig`. The backend adds the C source with its emscripten sysroot and imports the `storage` module. Runtime service selection remains explicit. The default loading shell and its staging API/tool are implemented. The provider (contract 1.3 to 1.5) provisions the emscripten toolchain, defaults `wasm` builds to ReleaseSafe, stages build output, serves it (with browser live reload under `labelle run --watch`), exports it, and checks its requirements (`labelle web doctor`).
+IndexedDB blob storage is implemented in `src/web_storage.c` with Zig bindings in `src/web_storage.zig`. As the project's platform provider, labelle-web compiles the C source into the game itself and supplies the `storage` module (see Platform provider below). Before that, renderers added the source with their own emscripten sysroot and imported the module, and labelle-bgfx still does until #304. Runtime service selection remains explicit. The default loading shell and its staging API/tool are implemented. The provider (contract 1.3 to 1.5) provisions the emscripten toolchain, defaults `wasm` builds to ReleaseSafe, stages build output, serves it (with browser live reload under `labelle run --watch`), exports it, and checks its requirements (`labelle web doctor`).
 
 ## Responsibilities
 
@@ -134,6 +134,32 @@ repeated staging restamps it and removing a project override restores the
 emitted/default page. Deleted custom files are removed when their staged bytes
 still match the last copy; newly emitted backend replacements are preserved.
 The server hides this file; exports omit it.
+
+## Platform provider (build contract)
+
+labelle-web is the Wasm **platform provider** under the assembler's platform hook contract v1 (labelle-assembler#996, `docs/platform-providers.md` there). `plugin.labelle` declares:
+
+```zig
+.platform = .{ .contract = 1, .targets = .{"wasm"}, .module = "storage" },
+```
+
+When a project lists the `web` plugin and generates for Wasm, the assembler stages `platform.hook.zig` next to the generated `build.zig`:
+
+- **`configure`** returns no `dep_options`. A renderer needs nothing from this provider to build.
+- **`wire`** compiles `src/web_storage.c` into the game library **once, on wasm only**. If a module in the game's graph already compiles the bridge (labelle-bgfx before #304 does), `wire` adds nothing, so the link never carries two copies.
+- **Sysroot:** labelle-web owns the sysroot the bridge compiles against. It is the activated `EMSDK` the toolchain hook exports (`labelle web toolchain install`): `<EM_CACHE>/sysroot/include` when `EM_CACHE` is set, else `<EMSDK>/upstream/emscripten/cache/sysroot/include`. `-Dweb_storage_sysroot=<dir>` overrides it. Without either, the build stops with one message naming both.
+- **Injection:** the `storage` module is injected as **`platform_provider`** into the game. The engine takes it as `storage.DefaultWith(.{ .web_bindings = @import("platform_provider") })` (engine#977; generated wiring in labelle-assembler#998). The storage ABI, database names (`labelle.blobs.<namespace>`), keys and app namespaces are unchanged. Data written through the previous bridge stays readable, because it is the same source file.
+- **Native targets:** the provider is selected for `wasm` only, and `wire` returns early off wasm. Native builds never compile or link the bridge.
+
+`tests/platform-hook/e2e.py` drives `configure` and `wire` as a generated build does:
+
+- **Fake EMSDK:**
+  - the bridge is added once;
+  - it is skipped when a renderer copy exists;
+  - nothing is added on native;
+  - a missing EMSDK fails with the message;
+  - `-Dweb_storage_sysroot` works.
+- **`--real-emsdk`** (the emcc CI job): compiles the bridge into a game library.
 
 ## CLI provider
 
