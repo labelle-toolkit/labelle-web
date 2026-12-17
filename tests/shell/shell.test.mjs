@@ -103,14 +103,19 @@ for (const name of (process.env.BROWSERS || 'chromium,firefox,webkit').split(','
       const logo = await readFile(join(dir, 'labelle-logo.png'));
       const realDir = process.env.EMCC_FIXTURE && resolve(process.env.EMCC_FIXTURE);
       if (realDir) execFileSync(tool, [realDir]);
+      // A game linked through platform.hook.zig's `link` stage with a plugin's
+      // --js-library and --pre-js (labelle-web#61, tests/platform-hook/e2e.py).
+      const pluginJsDir = process.env.PLUGIN_JS_FIXTURE && resolve(process.env.PLUGIN_JS_FIXTURE);
+      if (pluginJsDir) execFileSync(tool, [pluginJsDir]);
       const heldTransfers = new Set();
       server = createServer(async (req, res) => {
         const parts = new URL(req.url, 'http://localhost').pathname.split('/');
         const mode = parts[1];
         const file = parts.at(-1) || 'index.html';
-        if (mode === 'real' && realDir) {
+        const fixtureDir = mode === 'real' ? realDir : mode === 'plugin-js' ? pluginJsDir : null;
+        if (fixtureDir) {
           try {
-            const content = await readFile(join(realDir, file));
+            const content = await readFile(join(fixtureDir, file));
             res.setHeader('Content-Type', file.endsWith('.wasm') ? 'application/wasm' : file.endsWith('.js') ? 'text/javascript' : file.endsWith('.png') ? 'image/png' : 'text/html');
             res.end(content);
           } catch { res.writeHead(404); res.end(); }
@@ -415,6 +420,16 @@ for (const name of (process.env.BROWSERS || 'chromium,firefox,webkit').split(','
           assert.deepEqual(seen, { early: 'intro', mode, first: true, title: true, bodyText: 'page' });
           assert.deepEqual(errors, []);
         } finally { await page.close(); await served.stop(); }
+      });
+      if (pluginJsDir) await t.test('plugin JavaScript linked by the hook runs in the page', async () => {
+        const { page, errors } = await pageFor('plugin-js');
+        try {
+          // 42: Zig called the --js-library function, which saw the flag the
+          // --pre-js set (7 would mean the pre-js never ran).
+          await page.waitForFunction(() => document.body.dataset.pluginJs !== undefined);
+          assert.equal(await page.evaluate(() => document.body.dataset.pluginJs), '42');
+          assert.deepEqual(errors, []);
+        } finally { await page.close(); }
       });
       if (realDir) await t.test('actual emcc glue reaches main', async () => {
         const { page, errors } = await pageFor('real');

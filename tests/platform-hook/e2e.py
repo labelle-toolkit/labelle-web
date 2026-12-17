@@ -23,7 +23,9 @@ game imports both the plugin module and the provider module (`storage`, as
 `platform_provider`) without web_storage.zig landing in two modules. Then a
 real emcc step, built the way a backend's is, links a game whose Zig code
 calls a `--js-library` function; that function reads a flag a `--pre-js`
-set, and node runs the result.
+set, and node runs the result. With PLUGIN_JS_FIXTURE_OUT set, the linked
+game.js/game.wasm are also copied there: the same build (ENVIRONMENT=web,node)
+is the browser gate's plugin-JS fixture (tests/shell, `PLUGIN_JS_FIXTURE`).
 """
 import argparse
 import os
@@ -166,7 +168,7 @@ pub fn build(b: *std.Build) void {
     }) });
     const emcc = std.Build.Step.Run.create(b, "emcc");
     emcc.addArg(b.graph.environ_map.get("EMCC").?);
-    emcc.addArgs(&.{ "-O2", "--no-entry", "-sENVIRONMENT=node", "-sEXPORTED_FUNCTIONS=_game_probe" });
+    emcc.addArgs(&.{ "-O2", "--no-entry", "-sENVIRONMENT=web,node", "-sEXPORTED_FUNCTIONS=_game_probe" });
     emcc.addArg("--pre-js");
     emcc.addFileArg(b.path("web/print.pre.js"));
     emcc.addArtifactArg(lib);
@@ -190,9 +192,24 @@ export fn game_probe() i32 {
 
 # The plugin's files (`--js-library`, `--pre-js`) and the test's own printer.
 LINK_JS = {
-    "probe.lib.js": "mergeInto(LibraryManager.library, {\n  labelle_web_probe_value: function () { return Module['labelleWebProbePre'] ? 42 : 7; },\n});\n",
+    "probe.lib.js": (
+        "mergeInto(LibraryManager.library, {\n"
+        "  labelle_web_probe_value: function () {\n"
+        "    var v = Module['labelleWebProbePre'] ? 42 : 7;\n"
+        "    if (typeof document !== 'undefined') document.body.dataset.pluginJs = String(v);\n"
+        "    return v;\n"
+        "  },\n"
+        "});\n"
+    ),
     "probe.pre.js": "Module['labelleWebProbePre'] = true;\n",
-    "print.pre.js": "Module['onRuntimeInitialized'] = function () { console.log('probe=' + Module['_game_probe']()); };\n",
+    # Chains the hook a page's loader may have installed (tests/shell).
+    "print.pre.js": (
+        "var labelleWebPrevInit = Module['onRuntimeInitialized'];\n"
+        "Module['onRuntimeInitialized'] = function () {\n"
+        "  if (labelleWebPrevInit) labelleWebPrevInit();\n"
+        "  console.log('probe=' + Module['_game_probe']());\n"
+        "};\n"
+    ),
 }
 
 
@@ -359,6 +376,12 @@ def real_mode(zig):
         expect(rc == 0 and os.path.exists(game_js), "link: the emcc step links the plugin's --js-library and --pre-js", out)
         p = subprocess.run(["node", game_js], capture_output=True, text=True)
         expect(p.returncode == 0 and "probe=42" in p.stdout, "link: Zig calls the --js-library function, which sees the --pre-js flag", p.stdout + p.stderr)
+        fixture_out = os.environ.get("PLUGIN_JS_FIXTURE_OUT")
+        if fixture_out:
+            os.makedirs(fixture_out, exist_ok=True)
+            for name in ("game.js", "game.wasm"):
+                shutil.copy(os.path.join(link, "zig-out", name), os.path.join(fixture_out, name))
+            print("ok: plugin-JS fixture copied to " + fixture_out)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
