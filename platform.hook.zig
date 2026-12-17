@@ -81,8 +81,11 @@ pub const emcc_step_name = "emcc";
 
 pub fn link(b: *std.Build, ctx: anytype) void {
     if (ctx.platform != .wasm) return;
-    const js = ctx.web_js;
-    if (js.library.len == 0 and js.pre.len == 0) return;
+    // Slices, typed arrays and tuple literals (`&.{ dep.path("a.js") }`) all
+    // coerce to a slice.
+    const library: []const std.Build.LazyPath = ctx.web_js.library;
+    const pre: []const std.Build.LazyPath = ctx.web_js.pre;
+    if (library.len == 0 and pre.len == 0) return;
     var steps: std.ArrayList(*std.Build.Step.Run) = .empty;
     defer steps.deinit(b.allocator);
     collectEmccSteps(b.allocator, b, &steps);
@@ -91,11 +94,11 @@ pub fn link(b: *std.Build, ctx: anytype) void {
         return;
     }
     for (steps.items) |run| {
-        for (js.library) |path| {
+        for (library) |path| {
             run.addArg("--js-library");
             run.addFileArg(path);
         }
-        for (js.pre) |path| {
+        for (pre) |path| {
             run.addArg("--pre-js");
             run.addFileArg(path);
         }

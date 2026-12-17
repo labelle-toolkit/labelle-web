@@ -80,7 +80,11 @@ pub fn build(b: *std.Build) void {
     const library = [_]std.Build.LazyPath{ b.path("web/a.lib.js"), b.path("web/b.lib.js") };
     const pre = [_]std.Build.LazyPath{b.path("web/a.pre.js")};
     if (web_js) {
-        if (native) hook.link(b, .{ .platform = .desktop, .web_js = .{ .library = &library, .pre = &pre } }) else hook.link(b, .{ .platform = .wasm, .web_js = .{ .library = &library, .pre = &pre } });
+        // Typed arrays on one path, tuple literals on the other: `link` takes both.
+        if (native) hook.link(b, .{ .platform = .desktop, .web_js = .{ .library = &library, .pre = &pre } }) else hook.link(b, .{ .platform = .wasm, .web_js = .{
+            .library = &.{ b.path("web/a.lib.js"), b.path("web/b.lib.js") },
+            .pre = &.{b.path("web/a.pre.js")},
+        } });
     } else {
         hook.link(b, .{ .platform = .wasm, .web_js = .{ .library = &.{}, .pre = &.{} } });
     }
