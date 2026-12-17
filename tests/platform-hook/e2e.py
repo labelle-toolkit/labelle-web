@@ -14,7 +14,9 @@ Default mode (any host, fake EMSDK, `zig build -l`):
     compiling fails with the actionable message; -Dweb_storage_sysroot
     overrides it.
 --real-emsdk (CI emcc job, EMSDK activated): compiles the game library, so
-web_storage.c really builds against the provider-resolved sysroot.
+web_storage.c really builds against the provider-resolved sysroot, and the
+game imports both the plugin module and the provider module (`storage`, as
+`platform_provider`) without web_storage.zig landing in two modules.
 """
 import argparse
 import os
@@ -45,6 +47,10 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{.{ .name = "backend_gfx", .module = renderer }},
     });
+    // As a generated game: the plugin module and the provider module
+    // (`storage`, injected as `platform_provider`) in one compilation.
+    root.addImport("labelle_web", web.module("labelle_web"));
+    root.addImport("platform_provider", web.module("storage"));
     const lib = b.addLibrary(.{ .name = "game", .linkage = .static, .root_module = root });
 
     const configured = hook.configure(b, .{ .platform = .wasm, .target = target, .optimize = optimize, .provider_dep = web });
@@ -80,6 +86,19 @@ ZON = '''.{
 '''
 
 
+# The plugin's `storage` and the provider module are one module: web_storage.zig
+# belongs to exactly one module of the compilation (labelle-bgfx#304).
+GAME_ZIG = r'''
+comptime {
+    _ = @import("backend_gfx");
+    if (@import("labelle_web").storage != @import("platform_provider")) @compileError("two storage modules");
+}
+export fn game_probe() i32 {
+    return @intCast(@intFromBool(@import("platform_provider").copy(0, &.{})));
+}
+'''
+
+
 def stage(work):
     shutil.copy(os.path.join(ROOT, "platform.hook.zig"), os.path.join(work, "platform.hook.zig"))
     with open(os.path.join(work, "build.zig"), "w") as f:
@@ -87,7 +106,7 @@ def stage(work):
     with open(os.path.join(work, "renderer.zig"), "w") as f:
         f.write("pub const name = \"renderer\";\n")
     with open(os.path.join(work, "game.zig"), "w") as f:
-        f.write("comptime { _ = @import(\"backend_gfx\"); }\nexport fn game_probe() i32 { return 1; }\n")
+        f.write(GAME_ZIG)
     rel = os.path.relpath(ROOT, work).replace(os.sep, "/")
     with open(os.path.join(work, "build.zig.zon"), "w") as f:
         f.write(ZON % ((zlib.crc32(b"web_hook_game") << 32) | 0x5eed1234, rel))

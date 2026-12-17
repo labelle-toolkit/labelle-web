@@ -3,9 +3,15 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    _ = b.addModule("storage", .{ .root_source_file = b.path("src/web_storage.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    const storage = b.addModule("storage", .{ .root_source_file = b.path("src/web_storage.zig"), .target = target, .optimize = optimize, .link_libc = true });
 
-    _ = b.addModule("labelle_web", .{ .root_source_file = b.path("src/root.zig"), .target = target, .optimize = optimize });
+    // The plugin module re-exports the `storage` MODULE, not its file. The
+    // assembler injects `storage` into the game as `platform_provider` and
+    // imports this module as the plugin, so a file import here would put
+    // web_storage.zig in two modules of the same compilation, which Zig
+    // rejects (labelle-assembler#998, labelle-bgfx#304).
+    const plugin = b.addModule("labelle_web", .{ .root_source_file = b.path("src/root.zig"), .target = target, .optimize = optimize });
+    plugin.addImport("storage", storage);
     const provider_module = b.createModule(.{ .root_source_file = b.path("src/provider_main.zig"), .target = b.graph.host, .optimize = optimize, .link_libc = true });
     const provider = b.addExecutable(.{ .name = "labelle-web", .root_module = provider_module });
     b.step("install-provider", "Install provider commands and hooks").dependOn(&b.addInstallArtifact(provider, .{}).step);
