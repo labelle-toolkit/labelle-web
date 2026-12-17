@@ -10,6 +10,12 @@
     .command_contract = ">=1.3.0 <1.6.0",
     .namespace = "web",
     .targets = .{"wasm"},
+    // Platform provider (labelle-assembler#996 contract v1, labelle-web#56).
+    // `platform.hook.zig` `wire` compiles the IndexedDB bridge
+    // (src/web_storage.c) into the game once, on wasm only; the `storage`
+    // bindings module is injected as `platform_provider`, which the engine takes
+    // as `storage.DefaultWith(.{ .web_bindings = ... })` (labelle-assembler#998).
+    .platform = .{ .contract = 1, .targets = .{"wasm"}, .module = "storage" },
     .target_defaults = .{
         .{ .target = "wasm", .optimize = .ReleaseSafe },
     },

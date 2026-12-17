@@ -31,6 +31,11 @@ jobs:
       # Compiles the Zig bindings for wasm32-emscripten (no emsdk needed).
       - name: zig build test
         run: zig build test --summary all
+      # labelle-web#56: the platform provider hook against a fake EMSDK (bridge
+      # added once, skipped when a renderer already compiles it, never native,
+      # missing-EMSDK message).
+      - name: Platform hook (fake EMSDK)
+        run: python tests/platform-hook/e2e.py
 
   # The EM_JS storage factory, extracted verbatim from src/web_storage.c and
   # driven against fake-indexeddb.
@@ -95,6 +100,13 @@ jobs:
             tests/wasm-boundary/boundary.c src/web_storage.c \
             -o zig-out/wasm-boundary/boundary.js
           node zig-out/wasm-boundary/boundary.js
+      # labelle-web#56: the hook compiles web_storage.c into a game library
+      # against the sysroot it resolves from this activated EMSDK.
+      - name: Platform hook compiles the bridge (real EMSDK)
+        run: |
+          set -euo pipefail
+          source ~/emsdk/emsdk_env.sh
+          python3 tests/platform-hook/e2e.py --real-emsdk
       - name: Build a real Emscripten shell fixture
         run: |
           source ~/emsdk/emsdk_env.sh
