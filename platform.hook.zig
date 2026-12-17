@@ -13,6 +13,25 @@
 //!   During the transition a renderer may still compile its own copy
 //!   (labelle-bgfx before #304 does). Then the bridge is already in the link
 //!   and this hook adds nothing, so the symbols are never duplicated.
+//! - `link` (optional stage, labelle-web#61): adds the plugins' JavaScript
+//!   (`.web_js` in their `plugin.labelle`) to the Emscripten link. The
+//!   assembler calls it after the backend's `post_wire`, which creates the
+//!   emcc link step:
+//!
+//!       hook.link(b, .{ .platform = .wasm, .web_js = .{
+//!           .library = &[_]std.Build.LazyPath{plugin_a_dep.path("web/a.lib.js")}, // --js-library
+//!           .pre = &[_]std.Build.LazyPath{plugin_a_dep.path("web/a.pre.js")},     // --pre-js
+//!       } });
+//!
+//!   Both lists keep the order the assembler gives (plugins in project order,
+//!   then each plugin's own order). Every `std.Build.Step.Run` created with
+//!   the name `emcc_step_name` and reachable from a top-level step gets them:
+//!   that name is the contract a backend's link step keeps (labelle-bgfx and
+//!   labelle-wgpu do). Zig renames a Run step when it gains an output file
+//!   argument (`emcc (game.html)`), so that form matches too. The files go in as file arguments, so editing one relinks. With
+//!   both lists empty, or off wasm, `link` does nothing; with JS to add but no
+//!   emcc step, building fails with `missing_emcc_step_message` instead of
+//!   dropping the JS.
 //!
 //! The sysroot is the activated `EMSDK` the labelle-web toolchain hook exports
 //! (`labelle web toolchain install`): `<EM_CACHE>/sysroot/include` when
@@ -55,6 +74,89 @@ pub fn wire(b: *std.Build, ctx: anytype) void {
         ctx.artifact.step.dependOn(&b.addFail(missing_emsdk_message).step);
     }
     ctx.root_module.addCSourceFile(.{ .file = ctx.provider_dep.path(bridge_source), .flags = &.{} });
+}
+
+/// The name a backend creates its Emscripten link step (`std.Build.Step.Run`)
+/// with, so `link` can find it (labelle-web#61). Adding an output file
+/// argument renames a Run step to `<name> (<file>)` (Zig 0.17
+/// `Run.addOutputFileArg`), so `isEmccStepName` accepts both forms.
+pub const emcc_step_name = "emcc";
+
+pub fn link(b: *std.Build, ctx: anytype) void {
+    if (ctx.platform != .wasm) return;
+    // Slices, typed arrays and tuple literals (`&.{ dep.path("a.js") }`) all
+    // coerce to a slice.
+    const library: []const std.Build.LazyPath = ctx.web_js.library;
+    const pre: []const std.Build.LazyPath = ctx.web_js.pre;
+    if (library.len == 0 and pre.len == 0) return;
+    var steps: std.ArrayList(*std.Build.Step.Run) = .empty;
+    defer steps.deinit(b.allocator);
+    collectEmccSteps(b.allocator, b, &steps);
+    if (steps.items.len == 0) {
+        // Every top-level step that exists by now (install, the backend's
+        // run, ...) fails, so no way of
+        // building this web game drops the JS silently.
+        const fail = b.addFail(missing_emcc_step_message);
+        for (b.top_level_steps.values()) |top| top.step.dependOn(&fail.step);
+        return;
+    }
+    for (steps.items) |run| {
+        for (library) |path| {
+            run.addArg("--js-library");
+            run.addFileArg(path);
+        }
+        for (pre) |path| {
+            run.addArg("--pre-js");
+            run.addFileArg(path);
+        }
+    }
+}
+
+pub const missing_emcc_step_message =
+    "labelle-web: plugins declare JavaScript for this web build (`.web_js`), but no Emscripten link step named \"" ++
+    emcc_step_name ++ "\" was found. The backend's emcc link step must be a std.Build.Step.Run created with the name \"" ++
+    emcc_step_name ++ "\" (labelle-web#61); upgrade the backend or report it to its maintainers.";
+
+/// Every `Run` step named `emcc_step_name` reachable from `b`'s top-level
+/// steps, each once, in discovery order.
+pub fn collectEmccSteps(gpa: std.mem.Allocator, b: *std.Build, out: *std.ArrayList(*std.Build.Step.Run)) void {
+    var visited: std.AutoHashMapUnmanaged(*std.Build.Step, void) = .empty;
+    defer visited.deinit(gpa);
+    for (b.top_level_steps.values()) |top| collectFrom(gpa, &top.step, &visited, out);
+}
+
+fn collectFrom(
+    gpa: std.mem.Allocator,
+    step: *std.Build.Step,
+    visited: *std.AutoHashMapUnmanaged(*std.Build.Step, void),
+    out: *std.ArrayList(*std.Build.Step.Run),
+) void {
+    if (visited.contains(step)) return;
+    visited.put(gpa, step, {}) catch @panic("OOM");
+    if (asEmccStep(step)) |run| out.append(gpa, run) catch @panic("OOM");
+    for (step.dependencies.items) |dep| collectFrom(gpa, dep, visited, out);
+}
+
+/// `step` as a backend's Emscripten link step, or null.
+pub fn asEmccStep(step: *std.Build.Step) ?*std.Build.Step.Run {
+    if (!isEmccStepName(step.name)) return null;
+    return step.cast(std.Build.Step.Run);
+}
+
+/// Pure: `emcc`, or `emcc (<output file>)` once the step has an output
+/// argument. Not `emcc-activate` or another step that only starts with it.
+pub fn isEmccStepName(name: []const u8) bool {
+    if (std.mem.eql(u8, name, emcc_step_name)) return true;
+    return std.mem.startsWith(u8, name, emcc_step_name ++ " (") and std.mem.endsWith(u8, name, ")");
+}
+
+test "isEmccStepName: the bare name and the renamed form, nothing else" {
+    try std.testing.expect(isEmccStepName("emcc"));
+    try std.testing.expect(isEmccStepName("emcc (game.html)"));
+    try std.testing.expect(!isEmccStepName("emcc-activate"));
+    try std.testing.expect(!isEmccStepName("emcc ("));
+    try std.testing.expect(!isEmccStepName("emsdk activate"));
+    try std.testing.expect(!isEmccStepName("run emcc"));
 }
 
 pub const missing_emsdk_message =
