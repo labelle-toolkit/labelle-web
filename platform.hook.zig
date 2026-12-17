@@ -108,13 +108,19 @@ pub fn isBridge(file: std.Build.LazyPath) bool {
 
 test "sysrootFor: EM_CACHE wins, else the emsdk's own cache" {
     const a = std.testing.allocator;
+    // Expected paths are joined the same way, so the separator is the host's
+    // (`\` on Windows).
+    const want_cache = try std.fs.path.join(a, &.{ "/c", "sysroot", "include" });
+    defer a.free(want_cache);
+    const want_emsdk = try std.fs.path.join(a, &.{ "/e", "upstream", "emscripten", "cache", "sysroot", "include" });
+    defer a.free(want_emsdk);
     const x = try sysrootFor(a, "/e", "/c");
     defer a.free(x);
-    try std.testing.expectEqualStrings("/c/sysroot/include", x);
+    try std.testing.expectEqualStrings(want_cache, x);
     const y = try sysrootFor(a, "/e", null);
     defer a.free(y);
-    try std.testing.expectEqualStrings("/e/upstream/emscripten/cache/sysroot/include", y);
+    try std.testing.expectEqualStrings(want_emsdk, y);
     const z = try sysrootFor(a, "/e", "");
     defer a.free(z);
-    try std.testing.expectEqualStrings("/e/upstream/emscripten/cache/sysroot/include", z);
+    try std.testing.expectEqualStrings(want_emsdk, z);
 }
