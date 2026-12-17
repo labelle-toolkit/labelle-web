@@ -19,8 +19,8 @@
 //!   emcc link step:
 //!
 //!       hook.link(b, .{ .platform = .wasm, .web_js = .{
-//!           .library = &.{ plugin_a_dep.path("web/a.lib.js") }, // --js-library
-//!           .pre = &.{ plugin_a_dep.path("web/a.pre.js") },     // --pre-js
+//!           .library = &[_]std.Build.LazyPath{plugin_a_dep.path("web/a.lib.js")}, // --js-library
+//!           .pre = &[_]std.Build.LazyPath{plugin_a_dep.path("web/a.pre.js")},     // --pre-js
 //!       } });
 //!
 //!   Both lists keep the order the assembler gives (plugins in project order,

@@ -169,7 +169,10 @@ Both fields are optional; each takes one path or a list. On a non-web target the
 - The assembler collects the files in plugin order (as in `project.labelle`), then each plugin's own order (labelle-assembler#1024).
 - After the backend's `post_wire` has created the emcc link, the assembler calls this hook's `link` stage:
   ```zig
-  hook.link(b, .{ .platform = .wasm, .web_js = .{ .library = &.{ ... }, .pre = &.{ ... } } });
+  hook.link(b, .{ .platform = .wasm, .web_js = .{
+      .library = &[_]std.Build.LazyPath{plugin_gamepad_dep.path("web/gamepad.lib.js")},
+      .pre = &[_]std.Build.LazyPath{},
+  } });
   ```
 - `link` adds `--js-library <file>` for each library and then `--pre-js <file>` for each pre file, in that order. They go to **every** `std.Build.Step.Run` named **`emcc`** reachable from a top-level step.
 - The files are file arguments of the step, so editing a `.js` relinks.
