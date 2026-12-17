@@ -147,7 +147,7 @@ When a project lists the `web` plugin and generates for Wasm, the assembler stag
 
 - **`configure`** returns no `dep_options`. A renderer needs nothing from this provider to build.
 - **`wire`** compiles `src/web_storage.c` into the game library **once, on wasm only**. If a module in the game's graph already compiles the bridge (labelle-bgfx before #304 does), `wire` adds nothing, so the link never carries two copies.
-- **Sysroot:** labelle-web owns the sysroot the bridge compiles against. It is the activated `EMSDK` the toolchain hook exports (`labelle web toolchain install`): `<EM_CACHE>/sysroot/include` when `EM_CACHE` is set, else `<EMSDK>/upstream/emscripten/cache/sysroot/include`. `-Dweb_storage_sysroot=<dir>` overrides it. Without either, the build stops with one message naming both.
+- **Sysroot:** labelle-web owns the sysroot the bridge compiles against. It is the activated `EMSDK` the toolchain hook exports (`labelle web toolchain install`): `<EM_CACHE>/sysroot/include` when `EM_CACHE` is set, else `<EMSDK>/upstream/emscripten/cache/sysroot/include`. `-Dweb_storage_sysroot=<dir>` overrides it. Without either, the graph still configures (with `emsdk.source = "package"` the SDK is only activated after `generate`), and compiling the game stops with one message naming both.
 - **Injection:** the `storage` module is injected as **`platform_provider`** into the game. The engine takes it as `storage.DefaultWith(.{ .web_bindings = @import("platform_provider") })` (engine#977; generated wiring in labelle-assembler#998). The storage ABI, database names (`labelle.blobs.<namespace>`), keys and app namespaces are unchanged. Data written through the previous bridge stays readable, because it is the same source file.
 - **Native targets:** the provider is selected for `wasm` only, and `wire` returns early off wasm. Native builds never compile or link the bridge.
 
@@ -157,7 +157,7 @@ When a project lists the `web` plugin and generates for Wasm, the assembler stag
   - the bridge is added once;
   - it is skipped when a renderer copy exists;
   - nothing is added on native;
-  - a missing EMSDK fails with the message;
+  - a missing EMSDK (package mode before activation) still configures, and compiling fails with the message;
   - `-Dweb_storage_sysroot` works.
 - **`--real-emsdk`** (the emcc CI job): compiles the bridge into a game library.
 

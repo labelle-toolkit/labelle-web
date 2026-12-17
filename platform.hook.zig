@@ -17,7 +17,9 @@
 //! The sysroot is the activated `EMSDK` the labelle-web toolchain hook exports
 //! (`labelle web toolchain install`): `<EM_CACHE>/sysroot/include` when
 //! `EM_CACHE` is set, else `<EMSDK>/upstream/emscripten/cache/sysroot/include`.
-//! `-Dweb_storage_sysroot=<dir>` overrides it.
+//! `-Dweb_storage_sysroot=<dir>` overrides it. Without any of them the graph
+//! still configures, and compiling the game fails with `missing_emsdk_message`
+//! (in `emsdk.source = "package"` mode the SDK only exists after `generate`).
 const std = @import("std");
 
 /// The platform hook contract this file implements.
@@ -42,8 +44,16 @@ pub fn wire(b: *std.Build, ctx: anytype) void {
     const override = b.option([]const u8, "web_storage_sysroot", "Emscripten sysroot include dir for labelle-web's IndexedDB bridge (default: from EMSDK)");
     if (!ctx.target.result.cpu.arch.isWasm()) return;
     if (bridgeLinked(b.allocator, ctx.root_module)) return;
-    const sysroot = override orelse emsdkSysroot(b) orelse @panic(missing_emsdk_message);
-    ctx.root_module.addSystemIncludePath(b.graph.cwdRelativePath(sysroot));
+    if (override orelse emsdkSysroot(b)) |sysroot| {
+        ctx.root_module.addSystemIncludePath(b.graph.cwdRelativePath(sysroot));
+    } else {
+        // No SDK yet: fail when the game COMPILES, not while the graph is
+        // configured. With `emsdk.source = "package"` the emsdk is fetched
+        // into the target and activated only after `generate`
+        // (`toolchain-package`), so `generate` and `zig build -l` must still
+        // work without it.
+        ctx.artifact.step.dependOn(&b.addFail(missing_emsdk_message).step);
+    }
     ctx.root_module.addCSourceFile(.{ .file = ctx.provider_dep.path(bridge_source), .flags = &.{} });
 }
 

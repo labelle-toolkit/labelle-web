@@ -10,7 +10,9 @@ Default mode (any host, fake EMSDK, `zig build -l`):
   - no renderer copy: wire adds the bridge exactly once;
   - renderer copy present: wire adds nothing (one bridge in the link);
   - a native target: no bridge;
-  - no EMSDK: the actionable message; -Dweb_storage_sysroot overrides it.
+  - no EMSDK (package mode before activation): the graph configures and
+    compiling fails with the actionable message; -Dweb_storage_sysroot
+    overrides it.
 --real-emsdk (CI emcc job, EMSDK activated): compiles the game library, so
 web_storage.c really builds against the provider-resolved sysroot.
 """
@@ -143,8 +145,12 @@ def fake_mode(zig):
         rc, out = run(zig, work, env, "-l", "-Dnative=true")
         expect(rc == 0 and bridges(out) == 0, "native target: no bridge", out)
 
+        # emsdk.source = "package": no EMSDK while the graph is configured
+        # (generate, `zig build -l`); the SDK is activated after generate.
         rc, out = run(zig, work, base_env(), "-l")
-        expect(rc != 0 and "needs an activated Emscripten SDK" in out, "no EMSDK: the actionable message", out)
+        expect(rc == 0 and bridges(out) == 1, "no EMSDK (package mode): the graph still configures", out)
+        rc, out = run(zig, work, base_env())
+        expect(rc != 0 and "needs an activated Emscripten SDK" in out, "no EMSDK: compiling fails with the actionable message", out)
         rc, out = run(zig, work, base_env(), "-l", "-Dweb_storage_sysroot=" + os.path.join(tmp, "any"))
         expect(rc == 0 and bridges(out) == 1, "-Dweb_storage_sysroot overrides EMSDK", out)
         rc, out = run(zig, work, base_env(), "-l", "-Drenderer_copy=true")
