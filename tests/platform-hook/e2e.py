@@ -66,6 +66,8 @@ pub fn build(b: *std.Build) void {
     var visited: std.AutoHashMapUnmanaged(*std.Build.Module, void) = .empty;
     std.debug.print("hook-event: bridges={d}\n", .{count(b.allocator, root, &visited)});
     if (!(b.option(bool, "no_lib", "do not install the game library") orelse false)) b.installArtifact(lib);
+    // A top-level step besides install (a backend's `run`), declared before `link`.
+    _ = b.step("run", "stand-in for a backend's run step");
 
     // labelle-web#61: N emcc steps, built the way a backend's post_wire builds
     // its link, then the `link` stage with the plugins' JS.
@@ -299,6 +301,8 @@ def fake_mode(zig):
         expect(rc == 0, "link: JS on a native build is ignored, even without an emcc step", out)
         rc, out = run(zig, work, env, "-Dweb_js=true", "-Dno_lib=true")
         expect(rc != 0 and 'no Emscripten link step named "emcc"' in out, "link: JS without an emcc step fails the build, not silently", out)
+        rc, out = run(zig, work, env, "run", "-Dweb_js=true", "-Dno_lib=true")
+        expect(rc != 0 and 'no Emscripten link step named "emcc"' in out, "link: other top-level steps (run) fail too", out)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

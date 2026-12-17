@@ -90,7 +90,11 @@ pub fn link(b: *std.Build, ctx: anytype) void {
     defer steps.deinit(b.allocator);
     collectEmccSteps(b.allocator, b, &steps);
     if (steps.items.len == 0) {
-        b.getInstallStep().dependOn(&b.addFail(missing_emcc_step_message).step);
+        // Every top-level step that exists by now (install, the backend's
+        // run, ...) fails, so no way of
+        // building this web game drops the JS silently.
+        const fail = b.addFail(missing_emcc_step_message);
+        for (b.top_level_steps.values()) |top| top.step.dependOn(&fail.step);
         return;
     }
     for (steps.items) |run| {
