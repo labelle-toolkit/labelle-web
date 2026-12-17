@@ -150,16 +150,79 @@ When a project lists the `web` plugin and generates for Wasm, the assembler stag
 - **Sysroot:** labelle-web owns the sysroot the bridge compiles against. It is the activated `EMSDK` the toolchain hook exports (`labelle web toolchain install`): `<EM_CACHE>/sysroot/include` when `EM_CACHE` is set, else `<EMSDK>/upstream/emscripten/cache/sysroot/include`. `-Dweb_storage_sysroot=<dir>` overrides it. Without either, the graph still configures (with `emsdk.source = "package"` the SDK is only activated after `generate`), and compiling the game stops with one message naming both.
 - **Injection:** the `storage` module is injected as **`platform_provider`** into the game. The engine takes it as `storage.DefaultWith(.{ .web_bindings = @import("platform_provider") })` (engine#977; generated wiring in labelle-assembler#998). The storage ABI, database names (`labelle.blobs.<namespace>`), keys and app namespaces are unchanged. Data written through the previous bridge stays readable, because it is the same source file.
 - **Native targets:** the provider is selected for `wasm` only, and `wire` returns early off wasm. Native builds never compile or link the bridge.
+- **`link`** (optional stage, labelle-web#61) adds the plugins' JavaScript to the Emscripten link. It is described in the next section.
 
-`tests/platform-hook/e2e.py` drives `configure` and `wire` as a generated build does:
+### Plugin JavaScript (`.web_js`)
+
+A plugin can ship JavaScript for wasm builds. It declares the files in its `plugin.labelle`, with paths relative to the plugin root:
+
+```zig
+.web_js = .{
+    .library = "web/my_plugin.lib.js", // emcc --js-library: functions the plugin's Zig calls as `extern`
+    .pre = "web/my_plugin.pre.js",     // emcc --pre-js: runs before the runtime starts (early listeners)
+},
+```
+
+Both fields are optional; each takes one path or a list. On a non-web target they are ignored.
+
+**What happens at build time:**
+- The assembler collects the files in plugin order (as in `project.labelle`), then each plugin's own order (labelle-assembler#1024).
+- After the backend's `post_wire` has created the emcc link, the assembler calls this hook's `link` stage:
+  ```zig
+  hook.link(b, .{ .platform = .wasm, .web_js = .{ .library = &.{ ... }, .pre = &.{ ... } } });
+  ```
+- `link` adds `--js-library <file>` for each library and then `--pre-js <file>` for each pre file, in that order. They go to **every** `std.Build.Step.Run` named **`emcc`** reachable from a top-level step.
+- The files are file arguments of the step, so editing a `.js` relinks.
+
+**Contract for backends:** a backend's Emscripten link step must be a `Run` step named `emcc` (`emcc_step_name` in `platform.hook.zig`). labelle-bgfx and labelle-wgpu keep it. If a project declares JavaScript and no such step exists, the build fails with a message naming the step, instead of dropping the JavaScript. With no `.web_js` anywhere, `link` does nothing and needs no emcc step.
+
+**Shells:** the JavaScript is part of `game.js`, so the default shell, `LabelleLoader` and a game's own `index.html` need no change.
+
+**Naming:** prefix every `--js-library` symbol with the plugin's name (`labelle_gamepad_*`). All plugins share one `LibraryManager.library`, so two plugins cannot use the same name.
+
+**Minimal example:** the Zig side declares the function and calls it:
+
+```zig
+// my_plugin/src/web.zig
+extern fn my_plugin_now_ms() f64;
+
+pub fn nowMs() f64 {
+    return my_plugin_now_ms();
+}
+```
+
+The plugin's `web/my_plugin.lib.js` defines it:
+
+```js
+mergeInto(LibraryManager.library, {
+  my_plugin_now_ms: function () {
+    return Module['myPluginStart'] ? performance.now() - Module['myPluginStart'] : 0;
+  },
+});
+```
+
+and `web/my_plugin.pre.js` runs first:
+
+```js
+Module['myPluginStart'] = performance.now();
+```
+
+**Optimization:** emcc keeps every `--js-library` function the wasm imports, at any `-O` level and through wasm-opt. Only a function that nothing in the wasm imports is left out; list such a function in another function's `__deps` if JavaScript alone calls it. Read `Module` properties with string keys (`Module['x']`), as above, so a Closure-minified build keeps their names.
+
+`tests/platform-hook/e2e.py` drives `configure`, `wire` and `link` as a generated build does:
 
 - **Fake EMSDK:**
   - the bridge is added once;
   - it is skipped when a renderer copy exists;
   - nothing is added on native;
   - a missing EMSDK (package mode before activation) still configures, and compiling fails with the message;
-  - `-Dweb_storage_sysroot` works.
-- **`--real-emsdk`** (the emcc CI job): compiles the bridge into a game library.
+  - `-Dweb_storage_sysroot` works;
+  - `link` adds the JavaScript, in order, to one or two `emcc` steps;
+  - `link` does nothing with no JavaScript or off wasm;
+  - `link` fails the build when there is JavaScript but no `emcc` step.
+- **`--real-emsdk`** (the emcc CI job):
+  - compiles the bridge into a game library;
+  - links a game through a real `emcc` step with a `--js-library` function the Zig calls and a `--pre-js` flag that function reads, then runs it in node.
 
 ## CLI provider
 

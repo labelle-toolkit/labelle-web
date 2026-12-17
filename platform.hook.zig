@@ -13,6 +13,24 @@
 //!   During the transition a renderer may still compile its own copy
 //!   (labelle-bgfx before #304 does). Then the bridge is already in the link
 //!   and this hook adds nothing, so the symbols are never duplicated.
+//! - `link` (optional stage, labelle-web#61): adds the plugins' JavaScript
+//!   (`.web_js` in their `plugin.labelle`) to the Emscripten link. The
+//!   assembler calls it after the backend's `post_wire`, which creates the
+//!   emcc link step:
+//!
+//!       hook.link(b, .{ .platform = .wasm, .web_js = .{
+//!           .library = &.{ plugin_a_dep.path("web/a.lib.js") }, // --js-library
+//!           .pre = &.{ plugin_a_dep.path("web/a.pre.js") },     // --pre-js
+//!       } });
+//!
+//!   Both lists keep the order the assembler gives (plugins in project order,
+//!   then each plugin's own order). Every `std.Build.Step.Run` named
+//!   `emcc_step_name` reachable from a top-level step gets them: that name is
+//!   the contract a backend's link step keeps (labelle-bgfx and labelle-wgpu
+//!   do). The files go in as file arguments, so editing one relinks. With
+//!   both lists empty, or off wasm, `link` does nothing; with JS to add but no
+//!   emcc step, building fails with `missing_emcc_step_message` instead of
+//!   dropping the JS.
 //!
 //! The sysroot is the activated `EMSDK` the labelle-web toolchain hook exports
 //! (`labelle web toolchain install`): `<EM_CACHE>/sysroot/include` when
@@ -55,6 +73,64 @@ pub fn wire(b: *std.Build, ctx: anytype) void {
         ctx.artifact.step.dependOn(&b.addFail(missing_emsdk_message).step);
     }
     ctx.root_module.addCSourceFile(.{ .file = ctx.provider_dep.path(bridge_source), .flags = &.{} });
+}
+
+/// The step name a backend's Emscripten link step (`std.Build.Step.Run`)
+/// must keep, so `link` can find it (labelle-web#61).
+pub const emcc_step_name = "emcc";
+
+pub fn link(b: *std.Build, ctx: anytype) void {
+    if (ctx.platform != .wasm) return;
+    const js = ctx.web_js;
+    if (js.library.len == 0 and js.pre.len == 0) return;
+    var steps: std.ArrayList(*std.Build.Step.Run) = .empty;
+    defer steps.deinit(b.allocator);
+    collectEmccSteps(b.allocator, b, &steps);
+    if (steps.items.len == 0) {
+        b.getInstallStep().dependOn(&b.addFail(missing_emcc_step_message).step);
+        return;
+    }
+    for (steps.items) |run| {
+        for (js.library) |path| {
+            run.addArg("--js-library");
+            run.addFileArg(path);
+        }
+        for (js.pre) |path| {
+            run.addArg("--pre-js");
+            run.addFileArg(path);
+        }
+    }
+}
+
+pub const missing_emcc_step_message =
+    "labelle-web: plugins declare JavaScript for this web build (`.web_js`), but no Emscripten link step named \"" ++
+    emcc_step_name ++ "\" was found. The backend's emcc link step must be a std.Build.Step.Run named \"" ++
+    emcc_step_name ++ "\" (labelle-web#61); upgrade the backend or report it to its maintainers.";
+
+/// Every `Run` step named `emcc_step_name` reachable from `b`'s top-level
+/// steps, each once, in discovery order.
+pub fn collectEmccSteps(gpa: std.mem.Allocator, b: *std.Build, out: *std.ArrayList(*std.Build.Step.Run)) void {
+    var visited: std.AutoHashMapUnmanaged(*std.Build.Step, void) = .empty;
+    defer visited.deinit(gpa);
+    for (b.top_level_steps.values()) |top| collectFrom(gpa, &top.step, &visited, out);
+}
+
+fn collectFrom(
+    gpa: std.mem.Allocator,
+    step: *std.Build.Step,
+    visited: *std.AutoHashMapUnmanaged(*std.Build.Step, void),
+    out: *std.ArrayList(*std.Build.Step.Run),
+) void {
+    if (visited.contains(step)) return;
+    visited.put(gpa, step, {}) catch @panic("OOM");
+    if (asEmccStep(step)) |run| out.append(gpa, run) catch @panic("OOM");
+    for (step.dependencies.items) |dep| collectFrom(gpa, dep, visited, out);
+}
+
+/// `step` as a backend's Emscripten link step, or null.
+pub fn asEmccStep(step: *std.Build.Step) ?*std.Build.Step.Run {
+    if (!std.mem.eql(u8, step.name, emcc_step_name)) return null;
+    return step.cast(std.Build.Step.Run);
 }
 
 pub const missing_emsdk_message =

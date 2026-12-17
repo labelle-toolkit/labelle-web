@@ -13,10 +13,17 @@ Default mode (any host, fake EMSDK, `zig build -l`):
   - no EMSDK (package mode before activation): the graph configures and
     compiling fails with the actionable message; -Dweb_storage_sysroot
     overrides it.
+  - `link` (labelle-web#61): plugin JS goes to every step named "emcc"
+    (`--js-library`, then `--pre-js`, in the order given); nothing happens
+    with no JS, off wasm, or with no emcc step when there is no JS; JS with
+    no emcc step fails the build with the actionable message.
 --real-emsdk (CI emcc job, EMSDK activated): compiles the game library, so
 web_storage.c really builds against the provider-resolved sysroot, and the
 game imports both the plugin module and the provider module (`storage`, as
-`platform_provider`) without web_storage.zig landing in two modules.
+`platform_provider`) without web_storage.zig landing in two modules. Then a
+real emcc step, built the way a backend's is, links a game whose Zig code
+calls a `--js-library` function; that function reads a flag a `--pre-js`
+set, and node runs the result.
 """
 import argparse
 import os
@@ -58,7 +65,34 @@ pub fn build(b: *std.Build) void {
 
     var visited: std.AutoHashMapUnmanaged(*std.Build.Module, void) = .empty;
     std.debug.print("hook-event: bridges={d}\n", .{count(b.allocator, root, &visited)});
-    b.installArtifact(lib);
+    if (!(b.option(bool, "no_lib", "do not install the game library") orelse false)) b.installArtifact(lib);
+
+    // labelle-web#61: N emcc steps, built the way a backend's post_wire builds
+    // its link, then the `link` stage with the plugins' JS.
+    const emcc_steps = b.option(u32, "emcc_steps", "emcc link steps to create") orelse 0;
+    const web_js = b.option(bool, "web_js", "pass plugin JavaScript to link") orelse false;
+    var runs: [4]*std.Build.Step.Run = undefined;
+    for (runs[0..emcc_steps], 0..) |*r, i| {
+        r.* = std.Build.Step.Run.create(b, "emcc");
+        r.*.addArg(b.fmt("emcc{d}", .{i}));
+        b.getInstallStep().dependOn(&r.*.step);
+    }
+    const library = [_]std.Build.LazyPath{ b.path("web/a.lib.js"), b.path("web/b.lib.js") };
+    const pre = [_]std.Build.LazyPath{b.path("web/a.pre.js")};
+    if (web_js) {
+        if (native) hook.link(b, .{ .platform = .desktop, .web_js = .{ .library = &library, .pre = &pre } }) else hook.link(b, .{ .platform = .wasm, .web_js = .{ .library = &library, .pre = &pre } });
+    } else {
+        hook.link(b, .{ .platform = .wasm, .web_js = .{ .library = &.{}, .pre = &.{} } });
+    }
+    for (runs[0..emcc_steps]) |r| {
+        var line: std.ArrayList(u8) = .empty;
+        for (r.argv.items) |arg| switch (arg) {
+            .bytes => |s| line.print(b.allocator, " {s}", .{s}) catch @panic("OOM"),
+            .lazy_path => |p| line.print(b.allocator, " file:{s}", .{p.lazy_path.src_path.sub_path}) catch @panic("OOM"),
+            else => line.appendSlice(b.allocator, " ?") catch @panic("OOM"),
+        };
+        std.debug.print("hook-event: emcc={s}\n", .{line.items});
+    }
 }
 
 fn count(gpa: std.mem.Allocator, m: *std.Build.Module, visited: *std.AutoHashMapUnmanaged(*std.Build.Module, void)) usize {
@@ -99,6 +133,51 @@ export fn game_probe() i32 {
 '''
 
 
+LINK_BUILD = r'''
+const std = @import("std");
+const hook = @import("platform.hook.zig");
+
+// A game linked the way a backend's post_wire links it: a static library
+// handed to a Run step named "emcc", then the hook's `link` stage.
+pub fn build(b: *std.Build) void {
+    const target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .emscripten });
+    const lib = b.addLibrary(.{ .name = "game", .linkage = .static, .root_module = b.createModule(.{
+        .root_source_file = b.path("link_game.zig"),
+        .target = target,
+        .optimize = .ReleaseSmall,
+    }) });
+    const emcc = std.Build.Step.Run.create(b, "emcc");
+    emcc.addArg(b.graph.environ_map.get("EMCC").?);
+    emcc.addArgs(&.{ "-O2", "--no-entry", "-sENVIRONMENT=node", "-sEXPORTED_FUNCTIONS=_game_probe" });
+    emcc.addArg("--pre-js");
+    emcc.addFileArg(b.path("web/print.pre.js"));
+    emcc.addArtifactArg(lib);
+    emcc.addArg("-o");
+    const out = emcc.addOutputFileArg("game.js");
+    b.getInstallStep().dependOn(&b.addInstallFile(out, "game.js").step);
+    b.getInstallStep().dependOn(&b.addInstallFile(out.dirname().path(b, "game.wasm"), "game.wasm").step);
+    hook.link(b, .{ .platform = .wasm, .web_js = .{
+        .library = &.{b.path("web/probe.lib.js")},
+        .pre = &.{b.path("web/probe.pre.js")},
+    } });
+}
+'''
+
+LINK_GAME_ZIG = r'''
+extern fn labelle_web_probe_value() i32;
+export fn game_probe() i32 {
+    return labelle_web_probe_value();
+}
+'''
+
+# The plugin's files (`--js-library`, `--pre-js`) and the test's own printer.
+LINK_JS = {
+    "probe.lib.js": "mergeInto(LibraryManager.library, {\n  labelle_web_probe_value: function () { return Module['labelleWebProbePre'] ? 42 : 7; },\n});\n",
+    "probe.pre.js": "Module['labelleWebProbePre'] = true;\n",
+    "print.pre.js": "Module['onRuntimeInitialized'] = function () { console.log('probe=' + Module['_game_probe']()); };\n",
+}
+
+
 def stage(work):
     shutil.copy(os.path.join(ROOT, "platform.hook.zig"), os.path.join(work, "platform.hook.zig"))
     with open(os.path.join(work, "build.zig"), "w") as f:
@@ -107,15 +186,35 @@ def stage(work):
         f.write("pub const name = \"renderer\";\n")
     with open(os.path.join(work, "game.zig"), "w") as f:
         f.write(GAME_ZIG)
+    os.makedirs(os.path.join(work, "web"), exist_ok=True)
+    for name in ("a.lib.js", "b.lib.js", "a.pre.js"):
+        open(os.path.join(work, "web", name), "w").close()
     rel = os.path.relpath(ROOT, work).replace(os.sep, "/")
     with open(os.path.join(work, "build.zig.zon"), "w") as f:
         f.write(ZON % ((zlib.crc32(b"web_hook_game") << 32) | 0x5eed1234, rel))
+
+
+LINK_ZON = '''.{
+    .name = .web_link_game,
+    .version = "0.0.0",
+    .fingerprint = 0x%x,
+    .minimum_zig_version = "0.17.1",
+    .paths = .{""},
+}
+'''
 
 
 def run(zig, work, env, *args):
     cache = os.path.join(work, ".zig-cache-%d" % len(os.listdir(work)))
     p = subprocess.run([zig, "build", *args, "--cache-dir", cache], cwd=work, env=env, capture_output=True, text=True)
     return p.returncode, p.stdout + p.stderr
+
+
+def emcc_lines(out):
+    return [l.split("=", 1)[1].strip().replace("\\", "/") for l in out.splitlines() if l.startswith("hook-event: emcc=")]
+
+
+JS_ARGS = "--js-library file:web/a.lib.js --js-library file:web/b.lib.js --pre-js file:web/a.pre.js"
 
 
 def bridges(out):
@@ -178,6 +277,24 @@ def fake_mode(zig):
         expect(rc == 0 and bridges(out) == 1, "-Dweb_storage_sysroot is accepted when the bridge is skipped", out)
         rc, out = run(zig, work, base_env(), "-l", "-Dnative=true", "-Dweb_storage_sysroot=" + os.path.join(tmp, "any"))
         expect(rc == 0 and bridges(out) == 0, "-Dweb_storage_sysroot is accepted on a native build", out)
+
+        # link (labelle-web#61).
+        rc, out = run(zig, work, env, "-l", "-Demcc_steps=1", "-Dweb_js=true")
+        expect(rc == 0 and emcc_lines(out) == ["emcc0 " + JS_ARGS], "link: plugin JS goes to the emcc step, in order", out)
+        rc, out = run(zig, work, env, "-l", "-Demcc_steps=2", "-Dweb_js=true")
+        expect(rc == 0 and emcc_lines(out) == ["emcc0 " + JS_ARGS, "emcc1 " + JS_ARGS], "link: every emcc step gets the JS", out)
+        rc, out = run(zig, work, env, "-l", "-Demcc_steps=1")
+        expect(rc == 0 and emcc_lines(out) == ["emcc0"], "link: no plugin JS leaves the emcc step as it was", out)
+        rc, out = run(zig, work, env, "-l", "-Demcc_steps=1", "-Dweb_js=true", "-Dnative=true")
+        expect(rc == 0 and emcc_lines(out) == ["emcc0"], "link: ignored off wasm", out)
+        rc, out = run(zig, work, env, "-Dno_lib=true")
+        expect(rc == 0, "link: no plugin JS and no emcc step builds", out)
+        rc, out = run(zig, work, env, "-l", "-Dweb_js=true")
+        expect(rc == 0, "link: JS without an emcc step still configures", out)
+        rc, out = run(zig, work, env, "-Dweb_js=true", "-Dnative=true", "-Dno_lib=true")
+        expect(rc == 0, "link: JS on a native build is ignored, even without an emcc step", out)
+        rc, out = run(zig, work, env, "-Dweb_js=true", "-Dno_lib=true")
+        expect(rc != 0 and 'no Emscripten link step named "emcc"' in out, "link: JS without an emcc step fails the build, not silently", out)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -192,6 +309,27 @@ def real_mode(zig):
         rc, out = run(zig, work, dict(os.environ))
         lib = os.path.join(work, "zig-out", "lib", "libgame.a")
         expect(rc == 0 and os.path.exists(lib), "web_storage.c compiles into the game against the EMSDK sysroot", out)
+
+        # link (labelle-web#61): a real emcc link with plugin JS, run in node.
+        link = os.path.join(tmp, "link")
+        os.makedirs(os.path.join(link, "web"))
+        shutil.copy(os.path.join(ROOT, "platform.hook.zig"), os.path.join(link, "platform.hook.zig"))
+        with open(os.path.join(link, "build.zig"), "w") as f:
+            f.write(LINK_BUILD)
+        with open(os.path.join(link, "link_game.zig"), "w") as f:
+            f.write(LINK_GAME_ZIG)
+        for name, body in LINK_JS.items():
+            with open(os.path.join(link, "web", name), "w") as f:
+                f.write(body)
+        with open(os.path.join(link, "build.zig.zon"), "w") as f:
+            f.write(LINK_ZON % ((zlib.crc32(b"web_link_game") << 32) | 0x5eed1234))
+        env = dict(os.environ)
+        env["EMCC"] = shutil.which("emcc") or "emcc"
+        rc, out = run(zig, link, env)
+        game_js = os.path.join(link, "zig-out", "game.js")
+        expect(rc == 0 and os.path.exists(game_js), "link: the emcc step links the plugin's --js-library and --pre-js", out)
+        p = subprocess.run(["node", game_js], capture_output=True, text=True)
+        expect(p.returncode == 0 and "probe=42" in p.stdout, "link: Zig calls the --js-library function, which sees the --pre-js flag", p.stdout + p.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
