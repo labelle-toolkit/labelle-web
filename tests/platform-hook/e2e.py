@@ -149,6 +149,10 @@ def fake_mode(zig):
         expect(rc == 0 and bridges(out) == 1, "-Dweb_storage_sysroot overrides EMSDK", out)
         rc, out = run(zig, work, base_env(), "-l", "-Drenderer_copy=true")
         expect(rc == 0 and bridges(out) == 1, "renderer copy present: no EMSDK needed", out)
+        rc, out = run(zig, work, base_env(), "-l", "-Drenderer_copy=true", "-Dweb_storage_sysroot=" + os.path.join(tmp, "any"))
+        expect(rc == 0 and bridges(out) == 1, "-Dweb_storage_sysroot is accepted when the bridge is skipped", out)
+        rc, out = run(zig, work, base_env(), "-l", "-Dnative=true", "-Dweb_storage_sysroot=" + os.path.join(tmp, "any"))
+        expect(rc == 0 and bridges(out) == 0, "-Dweb_storage_sysroot is accepted on a native build", out)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

@@ -37,9 +37,11 @@ pub fn configure(b: *std.Build, ctx: anytype) Configured {
 }
 
 pub fn wire(b: *std.Build, ctx: anytype) void {
+    // Declared before any early return, so the option is always known to the
+    // build (an undeclared `-D` option is an error).
+    const override = b.option([]const u8, "web_storage_sysroot", "Emscripten sysroot include dir for labelle-web's IndexedDB bridge (default: from EMSDK)");
     if (!ctx.target.result.cpu.arch.isWasm()) return;
     if (bridgeLinked(b.allocator, ctx.root_module)) return;
-    const override = b.option([]const u8, "web_storage_sysroot", "Emscripten sysroot include dir for labelle-web's IndexedDB bridge (default: from EMSDK)");
     const sysroot = override orelse emsdkSysroot(b) orelse @panic(missing_emsdk_message);
     ctx.root_module.addSystemIncludePath(b.graph.cwdRelativePath(sysroot));
     ctx.root_module.addCSourceFile(.{ .file = ctx.provider_dep.path(bridge_source), .flags = &.{} });
