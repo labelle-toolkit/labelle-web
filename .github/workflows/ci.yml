@@ -110,9 +110,14 @@ jobs:
           mkdir -p zig-out/wasm-opt-fixture
           emcc -O2 -pthread -sENVIRONMENT=node,worker tests/wasm-opt/threaded.c \
             -o zig-out/wasm-opt-fixture/threaded.js
+          # emcc writes the module beside the .js; fail here, not in the test,
+          # if either input is missing.
+          fixture="$GITHUB_WORKSPACE/zig-out/wasm-opt-fixture/threaded.wasm"
+          wasm_opt="$EMSDK/upstream/bin/wasm-opt"
+          test -f "$fixture" || { echo "no fixture at $fixture"; exit 1; }
+          test -x "$wasm_opt" || { echo "no wasm-opt at $wasm_opt"; exit 1; }
           zig build test-provider --summary all \
-            -Dwasm-opt-fixture="$GITHUB_WORKSPACE/zig-out/wasm-opt-fixture/threaded.wasm" \
-            -Dwasm-opt="$EMSDK/upstream/bin/wasm-opt"
+            -Dwasm-opt-fixture="$fixture" -Dwasm-opt="$wasm_opt"
       # labelle-web#56: the hook compiles web_storage.c into a game library
       # against the sysroot it resolves from this activated EMSDK.
       - name: Platform hook compiles the bridge (real EMSDK)
