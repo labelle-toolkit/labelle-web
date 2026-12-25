@@ -100,6 +100,19 @@ jobs:
             tests/wasm-boundary/boundary.c src/web_storage.c \
             -o zig-out/wasm-boundary/boundary.js
           node zig-out/wasm-boundary/boundary.js
+      # labelle-web#29: the export's wasm-opt pass must accept a threaded emcc
+      # build (atomics, bulk memory, trunc_sat) instead of failing validation
+      # and silently shipping emcc's output.
+      - name: Export wasm-opt pass on a real threaded build
+        run: |
+          set -euo pipefail
+          source ~/emsdk/emsdk_env.sh
+          mkdir -p zig-out/wasm-opt-fixture
+          emcc -O2 -pthread -sENVIRONMENT=node,worker tests/wasm-opt/threaded.c \
+            -o zig-out/wasm-opt-fixture/threaded.js
+          zig build test-provider --summary all \
+            -Dwasm-opt-fixture="$GITHUB_WORKSPACE/zig-out/wasm-opt-fixture/threaded.wasm" \
+            -Dwasm-opt="$EMSDK/upstream/bin/wasm-opt"
       # labelle-web#56: the hook compiles web_storage.c into a game library
       # against the sysroot it resolves from this activated EMSDK.
       - name: Platform hook compiles the bridge (real EMSDK)

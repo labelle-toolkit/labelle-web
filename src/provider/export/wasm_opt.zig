@@ -341,3 +341,34 @@ test "optimizeWasm: an export with no .wasm gets no wasm-opt note" {
     try std.testing.expect(!outcome.missing);
     try std.testing.expectEqual(@as(?[]const u8, null), try reportNote(a, default_level, outcome));
 }
+
+test "optimizeWasm: the real wasm-opt optimizes an emcc threaded build (#29)" {
+    const options = @import("web_test_options");
+    const fixture = options.wasm_opt_fixture orelse return error.SkipZigTest;
+    const wasm_opt = options.wasm_opt orelse return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "out");
+    const original = try std.Io.Dir.cwd().readFileAlloc(io, fixture, a, .limited(64 * 1024 * 1024));
+    defer a.free(original);
+    try tmp.dir.writeFile(io, .{ .sub_path = "out/game.wasm", .data = original });
+    const out = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path, "out" });
+    defer a.free(out);
+
+    var report: FileReport = .{ .rel = "game.wasm", .before = original.len, .after = original.len };
+    // PATH first (as in an export), then the given binary.
+    const outcome = try runFake(a, io, &.{ "labelle-web-test-no-such-wasm-opt", wasm_opt }, out, &report);
+    defer outcome.deinit(a);
+    // Before #22 every threaded export failed validation here and silently
+    // shipped emcc's output.
+    try std.testing.expectEqual(@as(?[]const u8, null), outcome.failure);
+    try std.testing.expect(!outcome.missing);
+    try std.testing.expect(outcome.optimized);
+    const optimized = try tmp.dir.readFileAlloc(io, "out/game.wasm", a, .limited(64 * 1024 * 1024));
+    defer a.free(optimized);
+    try std.testing.expect(std.mem.startsWith(u8, optimized, "\x00asm"));
+    try std.testing.expect(!std.mem.eql(u8, original, optimized));
+    try std.testing.expectEqual(@as(u64, optimized.len), report.after);
+}
