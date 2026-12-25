@@ -13,6 +13,14 @@ pub fn build(b: *std.Build) void {
     const plugin = b.addModule("labelle_web", .{ .root_source_file = b.path("src/root.zig"), .target = target, .optimize = optimize });
     plugin.addImport("storage", storage);
     const provider_module = b.createModule(.{ .root_source_file = b.path("src/provider_main.zig"), .target = b.graph.host, .optimize = optimize, .link_libc = true });
+    // labelle-web#29: an emcc-linked threaded `.wasm` and the `wasm-opt` to
+    // run on it. With both set, `test-provider` runs the export's real
+    // wasm-opt pass over that build (the emscripten CI job); unset, that test
+    // is skipped.
+    const test_options = b.addOptions();
+    test_options.addOption(?[]const u8, "wasm_opt_fixture", b.option([]const u8, "wasm-opt-fixture", "Threaded emcc .wasm for the real wasm-opt test"));
+    test_options.addOption(?[]const u8, "wasm_opt", b.option([]const u8, "wasm-opt", "wasm-opt binary for the real wasm-opt test"));
+    provider_module.addOptions("web_test_options", test_options);
     const provider = b.addExecutable(.{ .name = "labelle-web", .root_module = provider_module });
     b.step("install-provider", "Install provider commands and hooks").dependOn(&b.addInstallArtifact(provider, .{}).step);
     const provider_tests = b.addRunArtifact(b.addTest(.{ .root_module = provider_module }));

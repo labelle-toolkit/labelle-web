@@ -341,3 +341,39 @@ test "optimizeWasm: an export with no .wasm gets no wasm-opt note" {
     try std.testing.expect(!outcome.missing);
     try std.testing.expectEqual(@as(?[]const u8, null), try reportNote(a, default_level, outcome));
 }
+
+test "optimizeWasm: the real wasm-opt optimizes an emcc threaded build (#29)" {
+    const options = @import("web_test_options");
+    // Off unless both are given; one without the other is a CI typo that
+    // would otherwise turn this test into a silent skip.
+    if (options.wasm_opt_fixture == null and options.wasm_opt == null) return error.SkipZigTest;
+    const fixture = options.wasm_opt_fixture orelse return error.WasmOptFixtureHalfConfigured;
+    const wasm_opt = options.wasm_opt orelse return error.WasmOptFixtureHalfConfigured;
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "out");
+    const original = try std.Io.Dir.cwd().readFileAlloc(io, fixture, a, .limited(64 * 1024 * 1024));
+    defer a.free(original);
+    try tmp.dir.writeFile(io, .{ .sub_path = "out/game.wasm", .data = original });
+    const out = try tmp.dir.realPathFileAlloc(io, "out", a);
+    defer a.free(out);
+
+    var report: FileReport = .{ .rel = "game.wasm", .before = original.len, .after = original.len };
+    // PATH first (as in an export), then the given binary.
+    const outcome = try runFake(a, io, &.{ "labelle-web-test-no-such-wasm-opt", wasm_opt }, out, &report);
+    defer outcome.deinit(a);
+    // Before #22 every threaded export failed validation here and silently
+    // shipped emcc's output.
+    try std.testing.expectEqual(@as(?[]const u8, null), outcome.failure);
+    try std.testing.expect(!outcome.missing);
+    try std.testing.expect(outcome.optimized);
+    const optimized = try tmp.dir.readFileAlloc(io, "out/game.wasm", a, .limited(64 * 1024 * 1024));
+    defer a.free(optimized);
+    try std.testing.expect(std.mem.startsWith(u8, optimized, "\x00asm"));
+    try std.testing.expect(!std.mem.eql(u8, original, optimized));
+    // -O3 --strip-debug only ever shrinks emcc's -O2 output.
+    try std.testing.expect(optimized.len < original.len);
+    try std.testing.expectEqual(@as(u64, optimized.len), report.after);
+}
