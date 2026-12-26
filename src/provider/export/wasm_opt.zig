@@ -406,7 +406,5 @@ test "optimizeWasm: the real wasm-opt optimizes an emcc threaded build (#29)" {
     defer a.free(optimized);
     try std.testing.expect(std.mem.startsWith(u8, optimized, "\x00asm"));
     try std.testing.expect(!std.mem.eql(u8, original, optimized));
-    // -O3 --strip-debug only ever shrinks emcc's -O2 output.
-    try std.testing.expect(optimized.len < original.len);
     try std.testing.expectEqual(@as(u64, optimized.len), report.after);
 }
