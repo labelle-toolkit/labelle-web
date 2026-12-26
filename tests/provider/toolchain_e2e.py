@@ -323,7 +323,7 @@ with tempfile.TemporaryDirectory(prefix="web-030-e2e-") as temp:
         assert shipped, "the bundle must ship the optimized wasm"
         # The default bundle was optimized by its link: no second pass (#65).
         wasm_opt_log.write_text("")
-        result = run(project, "bundle", "--platform=wasm", home=home_a,
+        result = run(project, "bundle", "--platform=wasm", home=home_a, drop=("LABELLE_WASM_LINK_OPT",),
                      extra={"EMSDK": str(external), "FAKE_WASM_OPT_LOG": str(wasm_opt_log)})
         assert wasm_opt_log.read_text() == "", wasm_opt_log.read_text()
         assert "the emcc link already optimized the .wasm" in result.stderr + (result.stdout or ""), result.stderr
