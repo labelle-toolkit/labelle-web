@@ -48,9 +48,8 @@ pub const Options = struct {
     /// A `wasm-opt` to run when none is on PATH (the emsdk's
     /// `upstream/bin` one, `emsdk.wasmOptPath`).
     wasm_opt_fallback: ?[]const u8 = null,
-    /// The `wasm-opt` level (`wasm_opt.levelForLinkOpt`); null skips the
-    /// pass. Defaults to the production `-O3`.
-    wasm_opt_level: ?[]const u8 = wasm_opt_mod.default_level,
+    /// Whether `wasm-opt` runs, and at which level (`wasm_opt.planFor`).
+    wasm_opt: wasm_opt_mod.Plan = .{ .run = wasm_opt_mod.default_level },
 };
 
 /// A packaged file and its size before/after optimization. `before` ==
@@ -159,12 +158,11 @@ pub fn packageExport(
     }
     try copyTree(allocator, io, web_dir, opts.output_dir, &files);
 
-    // 2. Best-effort wasm-opt on each .wasm (-O3 unless LABELLE_WASM_LINK_OPT
-    // picked a CI/preview level; null skips it).
-    const wasm_opt: wasm_opt_mod.Outcome = if (opts.wasm_opt_level) |level|
-        try optimizeWasm(allocator, io, opts.output_dir, &files, opts.wasm_opt_fallback, level)
-    else
-        .{};
+    // 2. Best-effort wasm-opt on each .wasm, unless the link did the work.
+    const wasm_opt: wasm_opt_mod.Outcome = switch (opts.wasm_opt) {
+        .run => |level| try optimizeWasm(allocator, io, opts.output_dir, &files, opts.wasm_opt_fallback, level),
+        else => .{},
+    };
     defer wasm_opt.deinit(allocator);
     // Stamp AFTER optimization, so the download total describes shipped bytes.
     try ensureIndexHtml(allocator, io, web_dir, project_web_dir, opts.output_dir, &files);
@@ -198,7 +196,7 @@ pub fn packageExport(
     // Report the shipped tree, including custom assets and excluding removed
     // compressed/provenance files. Keep original wasm sizes for savings.
     try refreshReport(allocator, io, opts.output_dir, &files);
-    const wasm_opt_note = try wasm_opt_mod.reportNote(allocator, opts.wasm_opt_level, wasm_opt);
+    const wasm_opt_note = try wasm_opt_mod.reportNote(allocator, opts.wasm_opt, wasm_opt);
     defer if (wasm_opt_note) |n| allocator.free(n);
     printReport(files.items, opts, wasm_opt_note, zip_path);
 }

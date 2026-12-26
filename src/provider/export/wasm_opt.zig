@@ -1,10 +1,11 @@
 //! The best-effort `wasm-opt` pass over the exported `.wasm` files.
-//! Its level follows `LABELLE_WASM_LINK_OPT` (labelle-bgfx#208): unset keeps
-//! the production `-O3`; a CI/preview link level is reused so a fast `-O1`
-//! link isn't followed by a slow `-O3` binaryen pass.
+//! Whether it runs, and at which level, follows the emcc link (`planFor`):
+//! a link at `-O2` or higher already ran binaryen's full pipeline, so a second
+//! one costs minutes and gains nothing (labelle-web#65).
 const std = @import("std");
 const exporter = @import("../export.zig");
 const FileReport = exporter.FileReport;
+const Optimize = @import("../contract.zig").Optimize;
 const trimTrailingSeps = @import("paths.zig").trimTrailingSeps;
 const fileSize = @import("paths.zig").fileSize;
 
@@ -12,21 +13,38 @@ const fileSize = @import("paths.zig").fileSize;
 /// (labelle-bgfx `backend.hook.zig`, `wasm_link_opt_env`).
 pub const link_opt_env = "LABELLE_WASM_LINK_OPT";
 
-/// The `wasm-opt` level used when `LABELLE_WASM_LINK_OPT` is unset: the
-/// production export, unchanged.
+/// The `wasm-opt` level for a build whose link level is not known.
 pub const default_level = "-O3";
 
-/// The `wasm-opt` level for a `LABELLE_WASM_LINK_OPT` value, or null to skip
-/// the pass. Unset/empty/`default` keeps `-O3`; `O0` skips it (an unoptimized
-/// link stays unoptimized); `O1`..`O3`, `Os`, `Oz` reuse that level. Any other
-/// value is an error, matching the hook, which refuses it at configure time.
-pub fn levelForLinkOpt(value: ?[]const u8) error{InvalidWasmLinkOpt}!?[]const u8 {
-    const raw = value orelse return default_level;
-    const v = std.mem.trim(u8, raw, " \t\r\n");
-    if (v.len == 0 or std.mem.eql(u8, v, "default")) return default_level;
-    if (std.mem.eql(u8, v, "O0")) return null;
+/// What the export does with `wasm-opt`.
+pub const Plan = union(enum) {
+    /// Run it at this level.
+    run: []const u8,
+    /// `LABELLE_WASM_LINK_OPT=O0`: an unoptimized link stays unoptimized.
+    skip_unoptimized,
+    /// The link already ran binaryen at `-O2` or higher, or at `-Oz`.
+    skip_link_optimized,
+};
+
+/// The plan for a `LABELLE_WASM_LINK_OPT` value and the mode the build was
+/// linked in, null when that is unknown (`labelle web export` packages a
+/// directory built earlier, or elsewhere). An unknown build is optimized, at
+/// the variable's level or `-O3`. Any other value is an error, matching the
+/// backend hook, which refuses it at configure time.
+pub fn planFor(value: ?[]const u8, optimize: ?Optimize) error{InvalidWasmLinkOpt}!Plan {
+    const v = std.mem.trim(u8, value orelse "", " \t\r\n");
+    if (v.len == 0 or std.mem.eql(u8, v, "default")) return switch (optimize orelse return .{ .run = default_level }) {
+        // The hook links these at -O3, -O3 and -Oz.
+        .ReleaseSafe, .ReleaseFast, .ReleaseSmall => .skip_link_optimized,
+        // Linked at -Og: this pass is the only one that shrinks it.
+        .Debug => .{ .run = default_level },
+    };
+    if (std.mem.eql(u8, v, "O0")) return .skip_unoptimized;
     const levels = [_][]const u8{ "-O1", "-O2", "-O3", "-Os", "-Oz" };
-    for (levels) |l| if (std.mem.eql(u8, v, l[1..])) return l;
+    for (levels) |l| if (std.mem.eql(u8, v, l[1..])) {
+        const full = std.mem.eql(u8, v, "O2") or std.mem.eql(u8, v, "O3");
+        return if (full and optimize != null) .skip_link_optimized else .{ .run = l };
+    };
     return error.InvalidWasmLinkOpt;
 }
 
@@ -62,8 +80,7 @@ pub const Outcome = struct {
     }
 };
 
-/// Best-effort `wasm-opt <level>` (`-O3` for a production export, see
-/// `levelForLinkOpt`) over every `.wasm` in `output_dir`.
+/// Best-effort `wasm-opt <level>` (see `planFor`) over every `.wasm` in `output_dir`.
 /// `wasm-opt` is looked up on PATH (where the toolchain hooks put the
 /// emsdk's `upstream/bin`), then at `fallback`. Missing everywhere is not
 /// an error, and neither is a failed run: the export just ships that wasm
@@ -161,9 +178,13 @@ fn describeFailure(a: std.mem.Allocator, rel: []const u8, term: std.process.Chil
 }
 
 /// The report's note about the `wasm-opt` pass, or null when it optimized
-/// everything it ran on. `level` null means `LABELLE_WASM_LINK_OPT=O0`.
-pub fn reportNote(a: std.mem.Allocator, level: ?[]const u8, outcome: Outcome) !?[]const u8 {
-    if (level == null) return try a.dupe(u8, "  note: LABELLE_WASM_LINK_OPT=O0 — wasm-opt skipped\n");
+/// everything it ran on.
+pub fn reportNote(a: std.mem.Allocator, plan: Plan, outcome: Outcome) !?[]const u8 {
+    switch (plan) {
+        .run => {},
+        .skip_unoptimized => return try a.dupe(u8, "  note: LABELLE_WASM_LINK_OPT=O0 — wasm-opt skipped\n"),
+        .skip_link_optimized => return try a.dupe(u8, "  note: the emcc link already optimized the .wasm — wasm-opt skipped\n"),
+    }
     if (outcome.failure) |failure| return try a.print(
         "  note: wasm-opt failed — shipping that .wasm un-optimized\n        {s}\n",
         .{failure},
@@ -181,13 +202,13 @@ pub fn reportNote(a: std.mem.Allocator, level: ?[]const u8, outcome: Outcome) !?
 
 test "reportNote: missing after an earlier success still notes partial optimization" {
     const a = std.testing.allocator;
-    const partial = (try reportNote(a, default_level, .{ .optimized = true, .missing = true })).?;
+    const partial = (try reportNote(a, .{ .run = default_level }, .{ .optimized = true, .missing = true })).?;
     defer a.free(partial);
     try std.testing.expect(std.mem.indexOf(u8, partial, "some .wasm ship un-optimized") != null);
-    const none = (try reportNote(a, default_level, .{ .missing = true })).?;
+    const none = (try reportNote(a, .{ .run = default_level }, .{ .missing = true })).?;
     defer a.free(none);
     try std.testing.expect(std.mem.indexOf(u8, none, "not found on PATH") != null);
-    try std.testing.expectEqual(@as(?[]const u8, null), try reportNote(a, default_level, .{ .optimized = true }));
+    try std.testing.expectEqual(@as(?[]const u8, null), try reportNote(a, .{ .run = default_level }, .{ .optimized = true }));
 }
 
 /// An exclusively created sibling directory stays outside the shipped tree.
@@ -205,19 +226,28 @@ pub fn optimizerScratch(a: std.mem.Allocator, io: std.Io, output: []const u8) ![
     }
 }
 
-test "levelForLinkOpt: unset keeps the production -O3; levels follow the link" {
+test "planFor: a link that already ran binaryen is not optimized again (#65)" {
     const t = std.testing;
-    try t.expectEqualStrings("-O3", (try levelForLinkOpt(null)).?);
-    try t.expectEqualStrings("-O3", (try levelForLinkOpt("")).?);
-    try t.expectEqualStrings("-O3", (try levelForLinkOpt("default")).?);
-    try t.expectEqualStrings("-O1", (try levelForLinkOpt("O1")).?);
-    try t.expectEqualStrings("-O2", (try levelForLinkOpt("O2")).?);
-    try t.expectEqualStrings("-O3", (try levelForLinkOpt("O3")).?);
-    try t.expectEqualStrings("-Os", (try levelForLinkOpt(" Os ")).?);
-    try t.expectEqualStrings("-Oz", (try levelForLinkOpt("Oz")).?);
-    try t.expectEqual(@as(?[]const u8, null), try levelForLinkOpt("O0"));
-    try t.expectError(error.InvalidWasmLinkOpt, levelForLinkOpt("-O1"));
-    try t.expectError(error.InvalidWasmLinkOpt, levelForLinkOpt("o1"));
+    const modes = [_]Optimize{ .Debug, .ReleaseSafe, .ReleaseFast, .ReleaseSmall };
+    for ([_]?[]const u8{ null, "", "default" }) |unset| {
+        try t.expectEqualStrings("-O3", (try planFor(unset, .Debug)).run);
+        for (modes[1..]) |m| try t.expectEqual(Plan.skip_link_optimized, try planFor(unset, m));
+        try t.expectEqualStrings("-O3", (try planFor(unset, null)).run);
+    }
+    for (modes) |m| {
+        try t.expectEqual(Plan.skip_link_optimized, try planFor("O2", m));
+        try t.expectEqual(Plan.skip_link_optimized, try planFor("O3", m));
+        try t.expectEqual(Plan.skip_unoptimized, try planFor("O0", m));
+        try t.expectEqualStrings("-O1", (try planFor("O1", m)).run);
+        try t.expectEqualStrings("-Os", (try planFor(" Os ", m)).run);
+        try t.expectEqualStrings("-Oz", (try planFor("Oz", m)).run);
+    }
+    // The variable says nothing certain about a build made earlier.
+    try t.expectEqualStrings("-O2", (try planFor("O2", null)).run);
+    try t.expectEqualStrings("-O3", (try planFor("O3", null)).run);
+    try t.expectEqual(Plan.skip_unoptimized, try planFor("O0", null));
+    try t.expectError(error.InvalidWasmLinkOpt, planFor("-O1", .ReleaseSafe));
+    try t.expectError(error.InvalidWasmLinkOpt, planFor("o1", null));
 }
 
 /// A fake `wasm-opt` (POSIX shell script) in `tmp`, and an export dir holding
@@ -268,7 +298,7 @@ test "optimizeWasm: a wasm-opt that exits non-zero is reported as failed, not mi
     defer a.free(kept);
     try std.testing.expectEqualStrings("\x00asm-original", kept);
 
-    const note = (try reportNote(a, default_level, outcome)).?;
+    const note = (try reportNote(a, .{ .run = default_level }, outcome)).?;
     defer a.free(note);
     try std.testing.expect(std.mem.indexOf(u8, note, "wasm-opt failed") != null);
     try std.testing.expect(std.mem.indexOf(u8, note, "memory.copy operations require bulk memory") != null);
@@ -300,7 +330,7 @@ test "optimizeWasm: passes the emcc feature flags and swaps the result in" {
     try std.testing.expectEqual(@as(?[]const u8, null), outcome.failure);
     try std.testing.expect(outcome.optimized);
     try std.testing.expectEqual(@as(u64, 5), report.after);
-    try std.testing.expectEqual(@as(?[]const u8, null), try reportNote(a, default_level, outcome));
+    try std.testing.expectEqual(@as(?[]const u8, null), try reportNote(a, .{ .run = default_level }, outcome));
 }
 
 test "optimizeWasm: no wasm-opt anywhere is reported as not found" {
@@ -318,12 +348,15 @@ test "optimizeWasm: no wasm-opt anywhere is reported as not found" {
     try std.testing.expect(outcome.missing);
     try std.testing.expectEqual(@as(?[]const u8, null), outcome.failure);
 
-    const note = (try reportNote(a, default_level, outcome)).?;
+    const note = (try reportNote(a, .{ .run = default_level }, outcome)).?;
     defer a.free(note);
     try std.testing.expect(std.mem.startsWith(u8, note, "  note: wasm-opt not found on PATH"));
-    const skipped = (try reportNote(a, null, .{})).?;
-    defer a.free(skipped);
-    try std.testing.expect(std.mem.indexOf(u8, skipped, "skipped") != null);
+    for ([_]Plan{ .skip_unoptimized, .skip_link_optimized }) |plan| {
+        const skipped = (try reportNote(a, plan, .{})).?;
+        defer a.free(skipped);
+        try std.testing.expect(std.mem.indexOf(u8, skipped, "skipped") != null);
+        try std.testing.expect(std.mem.indexOf(u8, skipped, "not found") == null);
+    }
 }
 
 test "optimizeWasm: an export with no .wasm gets no wasm-opt note" {
@@ -339,7 +372,7 @@ test "optimizeWasm: an export with no .wasm gets no wasm-opt note" {
     defer outcome.deinit(a);
     try std.testing.expect(!outcome.optimized);
     try std.testing.expect(!outcome.missing);
-    try std.testing.expectEqual(@as(?[]const u8, null), try reportNote(a, default_level, outcome));
+    try std.testing.expectEqual(@as(?[]const u8, null), try reportNote(a, .{ .run = default_level }, outcome));
 }
 
 test "optimizeWasm: the real wasm-opt optimizes an emcc threaded build (#29)" {
