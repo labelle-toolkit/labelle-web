@@ -453,13 +453,23 @@ Opt into the threaded web build (Emscripten pthreads, labelle-web#24), so
 
 The emcc link level is independent of `--optimize` (labelle-bgfx#208): the
 backend hook reads `LABELLE_WASM_LINK_OPT` (`default`, `O0`, `O1`, `O2`, `O3`,
-`Os`, `Oz`). The export follows the same variable:
+`Os`, `Oz`). `labelle bundle` follows the same variable, and does not run
+`wasm-opt` after a link that already ran binaryen in full: on a large game that
+second pass took minutes and made the gzipped file slightly bigger
+(labelle-web#65).
 
-| `LABELLE_WASM_LINK_OPT` | emcc link | export `wasm-opt` |
+| `LABELLE_WASM_LINK_OPT` | emcc link | bundle's `wasm-opt` |
 |---|---|---|
-| unset / `default` (production) | `-O3` (`-Oz` for ReleaseSmall) | `-O3` (unchanged) |
-| `O1`, `O2`, `O3`, `Os`, `Oz` | that level | that level |
+| unset / `default`, ReleaseSafe or ReleaseFast (production) | `-O3` | skipped |
+| unset / `default`, ReleaseSmall | `-Oz` | skipped |
+| unset / `default`, Debug | `-Og` | `-O3` |
+| `O2`, `O3` | that level | skipped |
+| `O1`, `Os`, `Oz` | that level | that level |
 | `O0` | `-O0` | skipped |
+
+`labelle web export` packages a build made earlier, or elsewhere, so it does not
+know how it was linked: it runs the pass at the variable's level, or `-O3`. The
+report says when the pass was skipped, and why.
 
 A threaded bundle's single-threaded fallback build inherits the variable, so
 both runtimes link at the same level. Use `O1` for CI and preview bundles and

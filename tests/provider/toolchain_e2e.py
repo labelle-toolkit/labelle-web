@@ -313,13 +313,20 @@ with tempfile.TemporaryDirectory(prefix="web-030-e2e-") as temp:
         optimizer.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{tools / "fake_wasm_opt.py"}" "$0" "$@"\n')
         optimizer.chmod(0o755)
         wasm_opt_log = base / "wasm-opt.log"
+        # At O1 the link leaves work for it.
         result = run(project, "bundle", "--platform=wasm", home=home_a,
-                     extra={"EMSDK": str(external), "FAKE_WASM_OPT_LOG": str(wasm_opt_log)})
+                     extra={"EMSDK": str(external), "FAKE_WASM_OPT_LOG": str(wasm_opt_log), "LABELLE_WASM_LINK_OPT": "O1"})
         assert "wasm-opt not found" not in result.stderr, result.stderr
         # Ran once, with its directory on the export's PATH (the contribution).
         assert wasm_opt_log.read_text().splitlines() == ["on PATH"], wasm_opt_log.read_text()
         shipped = [p for p in project.rglob("game.wasm") if p.read_bytes() == OPTIMIZED]
         assert shipped, "the bundle must ship the optimized wasm"
+        # The default bundle was optimized by its link: no second pass (#65).
+        wasm_opt_log.write_text("")
+        result = run(project, "bundle", "--platform=wasm", home=home_a,
+                     extra={"EMSDK": str(external), "FAKE_WASM_OPT_LOG": str(wasm_opt_log)})
+        assert wasm_opt_log.read_text() == "", wasm_opt_log.read_text()
+        assert "the emcc link already optimized the .wasm" in result.stderr + (result.stdout or ""), result.stderr
 
     # ── Managed, from zero: the fingerprint pass sees the contribution ──
     home = base / "home"
